@@ -45,9 +45,22 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **Menu** (tap, then long press): Talk to EDITH, Spec sheet, Start/Stop hands-free,
+- **To-do** (top of the dashboard list, or menu → To-do): Doug's to-do list,
+  the same one as Punchlist and "Hey Even, what's on my to-do list". Overdue
+  first, then today, coming up, no date; starred first in each; ones finished
+  today at the bottom. Press one for its details, press again to tick it off
+  (or put a finished one back). It comes from the EDITH Mac mini at home over
+  Tailscale (`edith-agent` bridge, `/app/todos`), so Tailscale has to be on.
+- **"Show me…"**: while this app is open, "Hey Even, show my to-dos" (or the
+  appointments, tickets, dashboard, or "Austin Smith's spec sheet") switches
+  the glasses there within a few seconds. Even doesn't let an agent open an
+  app, so EDITH leaves a note on the Mac (`edith show`) that this app checks
+  every 4 seconds.
+- **Menu** (tap, then long press): Talk to EDITH, Spec sheet, To-do, Start/Stop hands-free,
   Refresh, Switch house (Valley, South Side, Both).
-- **Phone screen:** the EDITH password (the `ALEXA_SHARED_SECRET`) and the house. Fill them in once.
+- **Phone screen:** the EDITH password (the `ALEXA_SHARED_SECRET`), the house, and for the to-dos
+  the Mac mini's address (already filled in) and the glasses code (the same one as the Even app's
+  custom agent). Fill them in once.
 
 ## How it fits together
 

@@ -3,7 +3,8 @@
 // real key and does all the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBowlers, demoSheet, demoTickets, isDemo } from "./demo";
+import { demoAppointments, demoBowlers, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import type { ScreenWish, Todo } from "./todo";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
 
 export const SUPABASE_URL = "https://ngghyuvykqqklztvvmld.supabase.co";
@@ -110,4 +111,43 @@ export async function loadSpecSheet(bowler: SpecBowler): Promise<SpecSheet | nul
     `fit_revisions?select=snapshot,created_at&id=eq.${rev}&limit=1`);
   if (!rows[0]) return null;
   return { name: bowler.name, snapshot: upgradeSnapshot(rows[0].snapshot), saved: rows[0].created_at.slice(0, 10) };
+}
+
+// ---------------------------------------------------------------------------
+// To-dos and "show me…": the EDITH bridge on the Mac mini at home, reached
+// over Tailscale with the same glasses code as "Hey Even". The to-dos are the
+// same list as Punchlist (Cloudflare D1); the bridge holds the keys.
+// ---------------------------------------------------------------------------
+
+export const EDITH_DEFAULT_URL = "http://100.125.75.56:8790";
+
+export interface Edith { url: string; code: string }
+
+async function edith<T>(e: Edith, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${e.url.replace(/\/+$/, "")}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${e.code}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const out = (await res.json().catch(() => ({}))) as T & { error?: string | { message?: string } };
+  if (!res.ok) {
+    const msg = typeof out.error === "string" ? out.error : out.error?.message;
+    throw new Error(res.status === 401 ? "Wrong glasses code" : msg || `EDITH said ${res.status}`);
+  }
+  return out;
+}
+
+export async function loadTodos(e: Edith): Promise<Todo[]> {
+  if (isDemo()) return demoTodos(new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
+  return (await edith<{ todos: Todo[] }>(e, "/app/todos")).todos;
+}
+
+export async function setTodoDone(e: Edith, id: number, done: boolean): Promise<void> {
+  if (isDemo()) return;
+  await edith(e, "/app/todos/done", { id, done });
+}
+
+export async function screenWish(e: Edith): Promise<ScreenWish> {
+  if (isDemo()) return { screen: null };
+  return edith<ScreenWish>(e, "/app/screen");
 }

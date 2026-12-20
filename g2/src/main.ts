@@ -16,10 +16,17 @@
 //             parts: fingers, span, thumb. Press for the next part. On the
 //             span, swipe between Full, Cut to Cut and Cut to Outer (only the
 //             ones measured). Double press goes back.
-//   Menu      (tap, then long press) Talk to EDITH, Spec sheet, Refresh,
-//             Switch house, Start / Stop hands-free.
+//   To-do     Doug's to-do list (the same one as Punchlist and "Hey Even,
+//             what's on my list"), from the EDITH Mac mini over Tailscale.
+//             Press one for its details; press again to tick it off.
+//   Show me   Ask "Hey Even, show my to-dos" (or the appointments, tickets,
+//             the dashboard, or someone's spec sheet) while this app is open,
+//             and it switches there within a few seconds.
+//   Menu      (tap, then long press) Talk to EDITH, Spec sheet, To-do,
+//             Refresh, Switch house, Start / Stop hands-free.
 //
-// The phone screen holds the settings: the EDITH password and the house.
+// The phone screen holds the settings: the EDITH password, the house, and
+// the Mac mini's address and glasses code for the to-dos.
 import {
   AudioInputSource,
   OsEventTypeList,
@@ -27,7 +34,8 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { ask, findBowlers, loadAppointments, loadSpecSheet, loadTickets, transcribe, type SpecBowler } from "./api";
+import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadSpecSheet, loadTickets, loadTodos, screenWish, setTodoDone,
+  transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
 import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shopToday, ticketRows, toBase64,
@@ -35,6 +43,7 @@ import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shop
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
+import { newWish, todoNav, todoRows, type Todo, type TodoRow } from "./todo";
 
 const W = 576, H = 288;
 const MAX_AUDIO_BYTES = 30 * 32000;   // 30 seconds of 16 kHz 16-bit mono
@@ -42,10 +51,11 @@ const COUNTDOWN = 3;                  // seconds before a hands-free command is 
 const WAKE_WAIT_MS = 8000;            // after a bare "Hey EDITH", how long to wait for the rest
 const ANSWER_WAIT_MS = 30000;         // after EDITH asks something, how long an answer needs no wake word
 const BACK_HOME_MS = 20000;           // hands-free: an answer stays up this long, then back
+const WISH_EVERY_MS = 4000;           // how often to ask the Mac which screen EDITH wants
 
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
-type Page = "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick";
+type Page = "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
 
@@ -84,15 +94,27 @@ const app = {
   spec: null as SpecSheet | null,
   specPart: 0,              // index into specParts(spec)
   spanMode: null as SpanMode | null,
+  // to-dos, from the EDITH Mac mini
+  edithUrl: EDITH_DEFAULT_URL,
+  edithCode: "",
+  todos: null as Todo[] | null,  // null until loaded
+  todoRows: [] as TodoRow[],
+  todo: null as Todo | null,     // the one open on the "todo" page
+  todoError: "",
+  lastWish: "",                  // the last "show me…" already acted on
+  navShown: "",                  // the to-do line on the dashboard as last drawn
 };
 
 const hasPassword = () => !!app.password || isDemo();
+const hasEdith = () => !!app.edithCode || isDemo();
+const edith = (): Edith => ({ url: app.edithUrl || EDITH_DEFAULT_URL, code: app.edithCode });
 
 function menu() {
   return {
     menuItems: [
       { itemName: "Talk to EDITH", itemID: 1 },
       { itemName: "Spec sheet", itemID: 5 },
+      { itemName: "To-do", itemID: 6 },
       { itemName: app.handsFree ? "Stop hands-free" : "Start hands-free", itemID: 4 },
       { itemName: "Refresh", itemID: 2 },
       { itemName: "Switch house", itemID: 3 },
@@ -108,7 +130,7 @@ function text(id: number, name: string, y: number, h: number, content: string, c
   return { xPosition: 0, yPosition: y, width: W, height: h, containerID: id, containerName: name, content, isEventCapture: capture, paddingLength: 4, ...extra };
 }
 
-const NAV = ["▶ All appointments", "▶ All tickets", "▶ Talk to EDITH"];
+const nav = () => [todoNav(app.todos, shopToday()), "▶ All appointments", "▶ All tickets", "▶ Talk to EDITH"];
 
 function headLine(): string {
   const now = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
@@ -123,6 +145,8 @@ function dashPage() {
     isEventCapture: 0, borderWidth: 1, borderColor: 6, borderRadius: 6, paddingLength: 6,
   });
   const loading = app.updated === "Loading…";
+  const items = nav();
+  app.navShown = items[0];
   return {
     containerTotalNum: 4,
     textObject: [
@@ -133,7 +157,7 @@ function dashPage() {
     listObject: [{
       xPosition: 0, yPosition: 206, width: W, height: 82,
       containerID: 4, containerName: "nav", isEventCapture: 1,
-      itemContainer: { itemCount: NAV.length, itemName: NAV, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };
@@ -154,6 +178,32 @@ function listPage(which: ListPage) {
     }],
     menuObject: menu(),
   };
+}
+
+function todosPage() {
+  const today = shopToday();
+  app.todoRows = !hasEdith() ? [{ label: "Set the glasses code on your phone" }]
+    : app.todos ? todoRows(app.todos, today)
+    : [{ label: app.todoError ? `Couldn't load: ${app.todoError}` : "Loading…" }];
+  const open = app.todos ? app.todos.filter((t) => !t.done).length : 0;
+  const title = `TO-DO${app.todos ? ` · ${open} open` : ""} · press to open · double: back`;
+  const items = app.todoRows.map((r) => r.label);
+  return {
+    containerTotalNum: 2,
+    textObject: [text(1, "title", 0, 32, title, 0, { textColor: 3 })],
+    listObject: [{
+      xPosition: 0, yPosition: 32, width: W, height: H - 32,
+      containerID: 2, containerName: "list", isEventCapture: 1,
+      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+function todoPage() {
+  const row = app.todoRows.find((r) => r.todo?.id === app.todo?.id);
+  const body = row?.detail || app.todo?.title || "";
+  return { containerTotalNum: 1, textObject: [text(6, "todo", 0, H, fitPage(`${body}\nDouble: back`), 1)], menuObject: menu() };
 }
 
 function detailPage() {
@@ -279,7 +329,8 @@ async function show(page: Page) {
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
   app.page = page;
   const layout = page === "dash" ? dashPage() : page === "appts" || page === "tickets" ? listPage(page)
-    : page === "detail" ? detailPage() : page === "spec" ? specPage() : page === "pick" ? pickPage() : voicePage();
+    : page === "detail" ? detailPage() : page === "spec" ? specPage() : page === "pick" ? pickPage()
+    : page === "todos" ? todosPage() : page === "todo" ? todoPage() : voicePage();
   await app.bridge.rebuildPageContainer(layout as never);
 }
 
@@ -314,9 +365,71 @@ async function loadData(redraw = true) {
     app.updated = `Couldn't load: ${(err as Error).message}`;
     console.warn(app.updated);
   }
+  await loadTodoData(false);
   if (!redraw) return;
-  if (app.page === "dash") await refreshDash();
-  else if (app.page === "appts" || app.page === "tickets") await show(app.page);
+  if (app.page === "dash") await redrawDash();
+  else if (app.page === "appts" || app.page === "tickets" || app.page === "todos") await show(app.page);
+}
+
+// To-dos come from the Mac at home; if it's off, the shop screens still work.
+async function loadTodoData(redraw = true) {
+  if (!hasEdith()) { app.todos = null; return; }
+  try {
+    app.todos = await loadTodos(edith());
+    app.todoError = "";
+  } catch (err) {
+    app.todoError = (err as Error).message;
+    console.warn("To-dos:", app.todoError);
+  }
+  if (redraw && app.page === "todos") await show("todos");
+  if (redraw && app.page === "dash") await redrawDash();
+}
+
+// In place, unless the to-do line in the list changed (a list can't be edited in place).
+async function redrawDash() {
+  if (nav()[0] !== app.navShown) return show("dash");
+  return refreshDash();
+}
+
+async function openTodos() {
+  await show("todos");
+  await loadTodoData();
+}
+
+// Press on an open to-do: tick it off (or, for one done today, put it back).
+async function toggleTodo() {
+  const t = app.todo;
+  if (!t) return show("todos");
+  try {
+    await setTodoDone(edith(), t.id, !t.done);
+    if (isDemo() && app.todos) app.todos = app.todos.map((x) => (x.id === t.id ? { ...x, done: !t.done } : x));
+    else await loadTodoData(false);
+  } catch (err) {
+    app.todoError = (err as Error).message;
+    app.todo = { ...t, title: `${t.title}\n\nCouldn't save: ${app.todoError}` };
+    return show("todo");
+  }
+  app.todo = null;
+  return show("todos");
+}
+
+// "Hey Even, show my to-dos": EDITH can't open this app, but while it's open
+// it asks the Mac every few seconds whether EDITH wants a screen up.
+async function checkWish() {
+  if (!hasEdith() || app.recording || app.busy || app.countdown > 0) return;
+  if (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step)) return;
+  let wish;
+  try { wish = newWish(await screenWish(edith()), app.lastWish); } catch { return; }
+  if (!wish) return;
+  app.lastWish = wish.id!;
+  if (wish.screen === "todos") return openTodos();
+  if (wish.screen === "spec" && wish.arg) {
+    await show("voice");
+    newConversationIfDone();
+    app.heard = `Show ${wish.arg}'s spec sheet`;
+    return openSpec(wish.arg);
+  }
+  if (wish.screen === "appts" || wish.screen === "tickets" || wish.screen === "dash") return show(wish.screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -627,6 +740,7 @@ async function onMenu(id: number) {
     return loadData();
   }
   if (id === 4) return setHandsFree(!app.handsFree);
+  if (id === 6) return openTodos();
   if (id === 5) {
     await show("voice");
     newConversationIfDone();
@@ -653,8 +767,9 @@ async function onEvent(ev: EvenHubEvent) {
     if (g === "double") return app.bridge?.shutDownPageContainer(1);   // the system's exit dialog
     if (g !== "press") return;
     const i = ev.listEvent?.currentSelectItemIndex ?? 0;
-    if (i === 0) return show("appts");
-    if (i === 1) return show("tickets");
+    if (i === 0) return openTodos();
+    if (i === 1) return show("appts");
+    if (i === 2) return show("tickets");
     await show("voice");
     return startRecording(false);
   }
@@ -665,6 +780,18 @@ async function onEvent(ev: EvenHubEvent) {
     return;
   }
   if (app.page === "detail") return g === "press" || g === "double" ? show(app.back) : undefined;
+  if (app.page === "todos") {
+    if (g === "double") return show("dash");
+    const row = app.todoRows[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    if (g === "press" && row?.todo) { app.todo = row.todo; return show("todo"); }
+    if (g === "press" && !app.todos && hasEdith()) return loadTodoData();   // "Couldn't load": press to retry
+    return;
+  }
+  if (app.page === "todo") {
+    if (g === "double") return show("todos");
+    if (g === "press") return toggleTodo();
+    return;
+  }
   if (app.page === "spec") return onSpecGesture(g);
   if (app.page === "pick") {
     if (g === "double") return show("dash");
@@ -703,8 +830,12 @@ async function onEvent(ev: EvenHubEvent) {
 function syncPhone() {
   const pw = document.querySelector<HTMLInputElement>("#password");
   const place = document.querySelector<HTMLSelectElement>("#place");
+  const url = document.querySelector<HTMLInputElement>("#edithUrl");
+  const code = document.querySelector<HTMLInputElement>("#edithCode");
   if (pw && document.activeElement !== pw) pw.value = app.password;
   if (place) place.value = app.place;
+  if (url && document.activeElement !== url) url.value = app.edithUrl;
+  if (code && document.activeElement !== code) code.value = app.edithCode;
 }
 
 function wirePhone() {
@@ -714,10 +845,14 @@ function wirePhone() {
     e.preventDefault();
     app.password = (document.querySelector<HTMLInputElement>("#password")?.value || "").trim();
     app.place = (document.querySelector<HTMLSelectElement>("#place")?.value || "Valley") as Place;
+    app.edithUrl = (document.querySelector<HTMLInputElement>("#edithUrl")?.value || "").trim() || EDITH_DEFAULT_URL;
+    app.edithCode = (document.querySelector<HTMLInputElement>("#edithCode")?.value || "").replace(/\s+/g, "");
     await app.bridge?.setLocalStorage("password", app.password);
     await app.bridge?.setLocalStorage("place", app.place);
+    await app.bridge?.setLocalStorage("edithUrl", app.edithUrl);
+    await app.bridge?.setLocalStorage("edithCode", app.edithCode);
     if (note) note.textContent = "Saved. The glasses are updated.";
-    await show(app.page === "voice" || app.page === "detail" ? app.back : app.page);
+    await show(app.page === "todo" ? "todos" : app.page === "voice" || app.page === "detail" ? app.back : app.page);
     await loadData();
   });
 }
@@ -732,6 +867,8 @@ async function main() {
   const saved = (await bridge.getLocalStorage("place")) as Place;
   if (PLACES.includes(saved)) app.place = saved;
   app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasPassword();
+  app.edithUrl = (await bridge.getLocalStorage("edithUrl")) || EDITH_DEFAULT_URL;
+  app.edithCode = (await bridge.getLocalStorage("edithCode")) || "";
   syncPhone();
 
   await bridge.createStartUpPageContainer(dashPage() as never);
@@ -741,6 +878,7 @@ async function main() {
   await loadData();
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
+  setInterval(() => { checkWish().catch((err) => console.warn("Show me:", err)); }, WISH_EVERY_MS);
 }
 
 main().catch((err) => console.error("Pro Shop failed to start:", err));

@@ -5,6 +5,7 @@ import type { Appointment, Ticket } from "./shop";
 import { addDays } from "./shop";
 import type { SpecBowler } from "./api";
 import type { SpecSheet } from "./spec";
+import type { Todo } from "./todo";
 
 export const isDemo = () => typeof location !== "undefined" && /[?&]demo\b/.test(location.search);
 
@@ -64,4 +65,17 @@ export function demoSheet(b: SpecBowler): SpecSheet {
       thumb_fr_pitch: n("1/8", "forward"), thumb_lateral_pitch: n("1/8", "right"),
     },
   };
+}
+
+// Made-up to-dos: overdue, today, coming up, no date, one done today.
+export function demoTodos(today: string): Todo[] {
+  const t = (id: number, title: string, due: string | null, o: Partial<Todo> = {}): Todo =>
+    ({ id, uid: `d${id}`, title, notes: "", due, time: null, important: false, tags: [], project: null, done: false, ...o });
+  return [
+    t(1, "Order thumb tape", addDays(today, -1), { important: true, tags: ["shop"] }),
+    t(2, "Call Sample Bowler about his Phaze", today, { notes: "Ball is drilled, wants it Friday" }),
+    t(3, "Swap the SSD in the front PC", addDays(today, 3), { project: "Shop PC refresh" }),
+    t(4, "Renew the website domain", null),
+    t(5, "Restock grips", today, { done: true }),
+  ];
 }

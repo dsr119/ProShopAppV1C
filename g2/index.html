@@ -29,6 +29,10 @@
       <option>South Side</option>
       <option value="Both">Both</option>
     </select>
+    <label for="edithUrl">EDITH Mac mini (for to-dos)</label>
+    <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
+    <label for="edithCode">Glasses code</label>
+    <input id="edithCode" type="password" autocomplete="off" placeholder="The same code as the Even app's custom agent" />
     <button type="submit">Save</button>
     <div id="saved"></div>
   </form>
@@ -36,7 +40,9 @@
     <li>Swipe to move, press to open, double press to exit.</li>
     <li>Hold to talk to EDITH. Release, check what it heard, press to send. Or turn on hands-free in the menu and just say "Hey EDITH".</li>
     <li>Say "pull up the spec sheet for" a bowler's name. Press for fingers, span, thumb; on the span, swipe for Full, Cut to Cut, Cut to Outer.</li>
-    <li>Tap then hold for the menu: Talk to EDITH, Spec sheet, Start or stop hands-free, Refresh, Switch house.</li>
+    <li>To-do on the dashboard (or in the menu) shows your list, the same one as Punchlist. Press one for details, press again to tick it off. Tailscale needs to be on.</li>
+    <li>With this app open, "Hey Even, show my to-dos" (or the appointments, tickets, or someone's spec sheet) switches the glasses to it.</li>
+    <li>Tap then hold for the menu: Talk to EDITH, Spec sheet, To-do, Start or stop hands-free, Refresh, Switch house.</li>
   </ul>
   <script type="module" src="/src/main.ts"></script>
 </body>

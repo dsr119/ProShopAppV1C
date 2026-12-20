@@ -124,7 +124,7 @@ const ticketFlag = (t: Ticket, today: string) =>
   t.priority === "urgent" ? "!! " : t.priority === "high" || (t.due_date && t.due_date <= today) ? "! " : "";
 
 // "Today", "Tmrw", "Mon", "Mon 11/16" for the short labels.
-function shortDay(day: string, today: string): string {
+export function shortDay(day: string, today: string): string {
   if (day === today) return "Today";
   if (day === addDays(today, 1)) return "Tmrw";
   const d = new Date(`${day}T12:00:00Z`);
