@@ -132,17 +132,20 @@ export function shortDay(day: string, today: string): string {
   return day <= addDays(today, 6) ? wd : `${wd} ${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 }
 
-const BOX = 27;   // characters across one half of the dashboard
+const BOX = 27;        // characters across one half of the dashboard
+const BOX_LINES = 5;   // lines that fit a dashboard box (27px each); a sixth shows a scroll bar
 
 // The dashboard's left box: today's bookings, then the next one after today.
 export function dashAppointments(appts: Appointment[], place: Place, today: string): string {
   const mine = upcoming(appts, place);
   const todays = mine.filter((a) => a.appt_date === today);
   const lines = [`APPOINTMENTS · ${todays.length || "none"} today`];
-  for (const a of todays.slice(0, 4)) lines.push(clip(`${shortTime(a.appt_time) || "—"} ${a.customer_name}`, BOX));
-  if (todays.length > 4) lines.push(`+${todays.length - 4} more today`);
+  const room = BOX_LINES - 1;
+  const shown = todays.length <= room ? todays : todays.slice(0, room - 1);
+  for (const a of shown) lines.push(clip(`${shortTime(a.appt_time) || "—"} ${a.customer_name}`, BOX));
+  if (todays.length > shown.length) lines.push(`+${todays.length - shown.length} more today`);
   const next = mine.find((a) => a.appt_date > today);
-  if (next && lines.length < 6) lines.push(clip(`Next: ${shortDay(next.appt_date, today)} ${shortTime(next.appt_time)} ${next.customer_name}`.replace(/\s+/g, " "), BOX));
+  if (next && lines.length < BOX_LINES) lines.push(clip(`Next: ${shortDay(next.appt_date, today)} ${shortTime(next.appt_time)} ${next.customer_name}`.replace(/\s+/g, " "), BOX));
   return lines.join("\n");
 }
 
@@ -151,8 +154,10 @@ export function dashTickets(tickets: Ticket[], place: Place, today: string): str
   const open = openTickets(tickets, place, today);
   const urgent = open.filter((t) => t.priority === "urgent").length;
   const lines = [`TICKETS · ${open.length} open${urgent ? ` · ${urgent} urgent` : ""}`];
-  for (const t of open.slice(0, 4)) lines.push(clip(`${ticketFlag(t, today)}${t.title}`, BOX));
-  if (open.length > 4) lines.push(`+${open.length - 4} more`);
+  const room = BOX_LINES - 1;
+  const shown = open.length <= room ? open : open.slice(0, room - 1);
+  for (const t of shown) lines.push(clip(`${ticketFlag(t, today)}${t.title}`, BOX));
+  if (open.length > shown.length) lines.push(`+${open.length - shown.length} more`);
   return lines.join("\n");
 }
 
