@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { firstThatHears, routes, type RouteState } from "../src/voice.ts";
+import { firstThatHears, routes, sortCodes, type RouteState } from "../src/voice.ts";
 
 const s = (o: Partial<RouteState> = {}): RouteState => ({ mac: true, shop: true, macDownUntil: 0, talkingTo: null, ...o });
 
@@ -27,4 +27,11 @@ test("falls back when the first can't hear, and says why when none can", async (
   assert.deepEqual([r, failed], [{ route: "shop", out: "hi" }, ["mac"]]);
   await assert.rejects(firstThatHears(["mac"], async () => { throw new Error("off"); }), /off/);
   await assert.rejects(firstThatHears([], async () => 1), /glasses code/);
+});
+
+test("a glasses code in the password box moves to its own box", () => {
+  const code = "0123456789abcdef".repeat(3);
+  assert.deepEqual(sortCodes("", code), { code, password: "" });
+  assert.deepEqual(sortCodes("other", code), { code: "other", password: "" });
+  assert.deepEqual(sortCodes(code, "a-20-char-password-x"), { code, password: "a-20-char-password-x" });
 });

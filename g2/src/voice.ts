@@ -33,3 +33,8 @@ export async function firstThatHears<T>(order: Route[], hear: (r: Route) => Prom
   }
   throw first ?? new Error("Set the glasses code on your phone first");
 }
+
+/** The glasses code (48 hex digits) pasted into the password box goes where it belongs. */
+export function sortCodes(code: string, password: string): { code: string; password: string } {
+  return /^[0-9a-f]{48}$/i.test(password) ? { code: code || password, password: "" } : { code, password };
+}

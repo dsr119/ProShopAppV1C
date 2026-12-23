@@ -49,7 +49,7 @@ import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shop
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
-import { firstThatHears, routes, type Route } from "./voice";
+import { firstThatHears, routes, sortCodes, type Route } from "./voice";
 import { newWish, todoNav, todoRows, type Todo, type TodoRow } from "./todo";
 
 const W = 576, H = 288;
@@ -914,10 +914,12 @@ function wirePhone() {
   const note = document.querySelector<HTMLElement>("#saved");
   form?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    app.password = (document.querySelector<HTMLInputElement>("#password")?.value || "").trim();
     app.place = (document.querySelector<HTMLSelectElement>("#place")?.value || "Valley") as Place;
     app.edithUrl = (document.querySelector<HTMLInputElement>("#edithUrl")?.value || "").trim() || EDITH_DEFAULT_URL;
-    app.edithCode = (document.querySelector<HTMLInputElement>("#edithCode")?.value || "").replace(/\s+/g, "");
+    ({ code: app.edithCode, password: app.password } = sortCodes(
+      (document.querySelector<HTMLInputElement>("#edithCode")?.value || "").replace(/\s+/g, ""),
+      (document.querySelector<HTMLInputElement>("#password")?.value || "").trim()));
+    syncPhone();
     await app.bridge?.setLocalStorage("password", app.password);
     await app.bridge?.setLocalStorage("place", app.place);
     const sleep = Number(document.querySelector<HTMLSelectElement>("#sleepAfter")?.value);
@@ -937,12 +939,13 @@ async function main() {
   wirePhone();
   const bridge = await waitForEvenAppBridge();
   app.bridge = bridge;
-  app.password = (await bridge.getLocalStorage("password")) || "";
+  // Both codes first: whether there is voice at all depends on them.
+  ({ code: app.edithCode, password: app.password } = sortCodes(
+    (await bridge.getLocalStorage("edithCode")) || "", (await bridge.getLocalStorage("password")) || ""));
   const saved = (await bridge.getLocalStorage("place")) as Place;
   if (PLACES.includes(saved)) app.place = saved;
   app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasVoice();
   app.edithUrl = (await bridge.getLocalStorage("edithUrl")) || EDITH_DEFAULT_URL;
-  app.edithCode = (await bridge.getLocalStorage("edithCode")) || "";
   const sleepSaved = await bridge.getLocalStorage("sleepAfter");
   if (sleepSaved !== "" && SLEEP_CHOICES.includes(Number(sleepSaved))) app.sleepAfter = Number(sleepSaved);
   syncPhone();
