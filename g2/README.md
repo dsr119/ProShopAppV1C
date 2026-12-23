@@ -65,23 +65,17 @@ laptop) on your glasses.
   running; double press on the dashboard to really exit.
 - **Menu** (tap, then long press): Talk to EDITH, Spec sheet, To-do, Start/Stop hands-free,
   Refresh, Switch house (Valley, South Side, Both).
-- **Who answers:** your words go to the EDITH Mac mini first: Whisper turns
-  them into text there, and OpenClaw, the agent behind "Hey Even", answers. If
-  the Mac can't be reached, the shop's voice function (Deepgram and Claude in
-  Supabase) takes over, if the EDITH password is filled in. Each request goes
-  to one or the other, never both.
+- **Who answers:** the EDITH Mac mini. Whisper turns your words into text there,
+  and OpenClaw, the agent behind "Hey Even", answers. With the Mac off there is
+  no voice; the appointments, tickets and spec sheets still load.
 - **Phone screen:** the glasses code (the same one as the Even app's custom agent), the house, and
-  the Mac mini's address (already filled in). The EDITH password (the `ALEXA_SHARED_SECRET`) is
-  optional: it's only for voice when the Mac is off. Fill them in once.
+  the Mac mini's address (already filled in). Fill them in once.
 
 ## How it fits together
 
 ```
 G2 mic → phone (this app) → EDITH Mac mini (Tailscale): Whisper turns the audio into words
        → you confirm on the glasses → OpenClaw on the Mac does it, says what it did
-If the Mac is off:
-G2 mic → phone (this app) → alexa-work-order (Supabase): Deepgram turns the audio into words
-       → you confirm on the glasses → alexa-work-order again: Claude does it, says what it did
 Home list ← Supabase REST, read-only, with the web app's publishable key
 Spec sheets ← ProshopSpeccy's Supabase REST, read-only, with its publishable key
 ```
@@ -91,18 +85,9 @@ mode (`shops.open_access`), the same setting that lets its web app work
 without signing in. Turn that off and the glasses get "Couldn't reach the
 spec sheets".
 
-The app holds no secret of its own: the Jarvis password is typed on the phone
-and kept in the Even app's storage for this app. The Deepgram, Anthropic and
-Square keys stay in Supabase.
-
-## One-time setup in Supabase
-
-1. **Edge Functions → Secrets:** add `DEEPGRAM_API_KEY` (from
-   console.deepgram.com).
-2. **Edge Functions → alexa-work-order → Code:** paste the whole of
-   `supabase/functions/alexa-work-order/index.ts`, then **Deploy**. This
-   version lets the glasses call it, accepts audio, and adds orders. The shop
-   laptop keeps working as before.
+The app holds no secret of its own: the glasses code is typed on the phone and
+kept in the Even app's storage for this app. For shop work OpenClaw calls the
+`alexa-work-order` function in Supabase, whose password stays on the Mac.
 
 ## Run it
 
