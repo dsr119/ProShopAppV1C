@@ -1,7 +1,16 @@
-// Pro Shop on the Even G2.
+// EDITH on the Even G2: a home screen (the hub) with the apps we've made in it.
 //
+//   Hub       the time, date and glasses battery; the weather; roughly how
+//             much Anthropic API money is left (worked out on the Mac). Below:
+//             Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH.
+//             Press one to go in; double press inside an app comes back here.
+//             Double press on the hub exits. Hold anywhere: talk to EDITH.
+//   Work Tickets  the IU19 helpdesk tickets (see work/app.ts).
+//
+// Pro Shop:
 //   Dashboard the time, today's appointments, open tickets. Below them:
-//             All appointments, All tickets, Talk to EDITH. Double press exits.
+//             All appointments, All tickets, Talk to EDITH. Double press goes
+//             back to the hub.
 //   Lists     every booking from today on / every open ticket. Press one
 //             for its details; double press goes back.
 //   Hold      talk to EDITH (OpenClaw on the Mac mini, the same agent as
@@ -39,12 +48,14 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadSpecSheet, loadTickets, loadTodos,
+import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadHub, loadSpecSheet, loadTickets, loadTodos,
   screenWish, setTodoDone,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
-import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shopToday, ticketRows, toBase64,
+import { appLabel, creditsBox, hubApps, hubHead, weatherBox, type HubApp, type HubInfo } from "./hub";
+import { createWorkTickets, type WorkGesture } from "./work/app";
+import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
@@ -60,17 +71,28 @@ const BACK_HOME_MS = 20000;           // hands-free: an answer stays up this lon
 const WISH_EVERY_MS = 4000;           // how often to ask the Mac which screen EDITH wants
 const SLEEP_CHOICES = [0, 30, 60, 120, 300, 600];   // seconds; 0 = never (phone setting)
 const SLEEP_DEFAULT = 120;
+const HUB_EVERY_MS = 5 * 60000;       // credits and weather (the Mac caches them for 15 minutes)
+const WORK_EVERY_MS = 5 * 60000;      // the work mailbox, for the count on the hub
+const WHERE_EVERY_MS = 30 * 60000;    // the phone's location, for the weather
 
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
-type Page = "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo";
+type Page = "hub" | "work" | "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
 
 const app = {
   bridge: null as EvenAppBridge | null,
-  page: "dash" as Page,
-  back: "dash" as Page,     // where press / double press returns from details or EDITH
+  page: "hub" as Page,
+  back: "hub" as Page,      // where press / double press returns from details or EDITH
+  root: "hub" as "hub" | "dash",   // where To-do and spec sheets go back to: the hub, or Pro Shop's dashboard
+  // hub
+  hub: null as HubInfo | null,
+  hubError: "",
+  hubApps: [] as HubApp[],
+  hubShown: "",             // the app list as last drawn
+  battery: null as number | null,
+  where: null as { lat: number; lon: number } | null,
   detail: "",
   appts: [] as Appointment[],
   tickets: [] as Ticket[],
@@ -118,6 +140,14 @@ const app = {
 const hasEdith = () => !!app.edithCode || isDemo();
 const edith = (): Edith => ({ url: app.edithUrl || EDITH_DEFAULT_URL, code: app.edithCode });
 
+const work = createWorkTickets({
+  bridge: () => app.bridge,
+  exit: () => show("hub"),
+  micShared: () => app.handsFree,
+  note: (msg) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; },
+  changed: () => { if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
+});
+
 function menu() {
   return {
     menuItems: [
@@ -141,10 +171,102 @@ function text(id: number, name: string, y: number, h: number, content: string, c
 
 const nav = () => [todoNav(app.todos, shopToday()), "▶ All appointments", "▶ All tickets", "▶ Talk to EDITH"];
 
+const clock = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+const holdHint = () => (!hasEdith() ? "Set code on phone" : app.handsFree ? '● Say "Hey EDITH"' : "Hold: EDITH");
+
 function headLine(): string {
-  const now = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-  const hint = !hasEdith() ? "Set code on phone" : app.handsFree ? '● Say "Hey EDITH"' : "Hold: EDITH";
-  return `${now} · ${longDate(shopToday())} · ${app.place}   ${hint}`;
+  return `${clock()} · ${longDate(shopToday())} · ${app.place}   ${holdHint()}`;
+}
+
+// ---------------------------------------------------------------------------
+// The hub
+// ---------------------------------------------------------------------------
+
+function currentApps(): HubApp[] {
+  const today = shopToday();
+  const shop = app.updated === "Loading…" ? "" : app.updated.startsWith("Couldn't") ? "offline"
+    : shopSummary(app.appts, app.tickets, app.place, today);
+  const todosOpen = app.todos ? app.todos.filter((t) => !t.done).length : app.hub?.todosOpen ?? null;
+  return hubApps({ shop, work: work.summary(), todosOpen, hasEdith: hasEdith() });
+}
+
+const hubHeadLine = () => hubHead(clock(), longDate(shopToday()), app.battery, holdHint());
+const hubWeather = () => (hasEdith() ? weatherBox(app.hub) : "WEATHER\nSet the glasses code\non your phone");
+const hubCredits = () => (hasEdith() ? creditsBox(app.hub, app.hubError) : "API CREDITS\nSet the glasses code\non your phone");
+
+function hubPage() {
+  app.hubApps = currentApps();
+  const items = app.hubApps.map(appLabel);
+  app.hubShown = items.join("|");
+  const box = (id: number, name: string, x: number, content: string) => ({
+    xPosition: x, yPosition: 34, width: 286, height: 96, containerID: id, containerName: name, content,
+    isEventCapture: 0, borderWidth: 1, borderColor: 6, borderRadius: 6, paddingLength: 6,
+  });
+  return {
+    containerTotalNum: 4,
+    textObject: [
+      text(1, "hhead", 0, 32, hubHeadLine(), 0, { textColor: 4 }),
+      box(2, "weather", 0, hubWeather()),
+      box(3, "credits", 290, hubCredits()),
+    ],
+    listObject: [{
+      xPosition: 0, yPosition: 134, width: W, height: H - 134,
+      containerID: 4, containerName: "apps", isEventCapture: 1,
+      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+// In place (clock, weather, credits), unless the app list changed: a list can't be edited in place.
+async function redrawHub() {
+  if (!app.bridge || app.page !== "hub" || app.asleep) return;
+  if (currentApps().map(appLabel).join("|") !== app.hubShown) return show("hub");
+  const up = (id: number, name: string, content: string) =>
+    app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
+  await up(1, "hhead", hubHeadLine());
+  await up(2, "weather", hubWeather());
+  await up(3, "credits", hubCredits());
+}
+
+async function loadHubData() {
+  if (!hasEdith()) return;
+  try {
+    app.hub = await loadHub(edith(), app.where);
+    app.hubError = "";
+  } catch (err) {
+    app.hubError = (err as Error).message;
+    console.warn("Hub:", app.hubError);
+  }
+  await redrawHub();
+}
+
+// Where the phone is, for the weather. Without permission the Mac's own spot is used.
+async function loadWhere() {
+  try {
+    const loc = await app.bridge?.getAppLocation();
+    if (loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude)) app.where = { lat: loc.latitude, lon: loc.longitude };
+  } catch (err) {
+    console.warn("Location:", (err as Error).message);
+  }
+}
+
+async function openApp(id: HubApp["id"]) {
+  if (id === "shop") return show("dash");
+  if (id === "work") return openWork();
+  if (id === "todo") return openTodos();
+  await show("voice");
+  newConversationIfDone();
+  if (id === "spec") app.wantSpecName = true;
+  return startRecording(false);
+}
+
+async function openWork() {
+  if (app.asleep) app.asleep = false;
+  armSleep();
+  clearHomeTimer();
+  app.page = "work";
+  await work.enter();
 }
 
 function dashPage() {
@@ -336,10 +458,13 @@ async function show(page: Page) {
   // Redraws from the minute refresh don't count as activity; waking does.
   if (app.asleep) { app.asleep = false; armSleep(); }
   if (page !== "voice") { clearHomeTimer(); app.wantSpecName = false; }
-  // Details and EDITH go back to wherever they were opened from.
+  if (page === "hub" || page === "dash") app.root = page;
+  // Details and EDITH go back to wherever they were opened from (Work Tickets'
+  // own screens come back to its list).
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
   app.page = page;
-  const layout = page === "dash" ? dashPage() : page === "appts" || page === "tickets" ? listPage(page)
+  if (page === "work") return work.redraw();
+  const layout = page === "hub" ? hubPage() : page === "dash" ? dashPage() : page === "appts" || page === "tickets" ? listPage(page)
     : page === "detail" ? detailPage() : page === "spec" ? specPage() : page === "pick" ? pickPage()
     : page === "todos" ? todosPage() : page === "todo" ? todoPage() : voicePage();
   await app.bridge.rebuildPageContainer(layout as never);
@@ -378,7 +503,8 @@ async function loadData(redraw = true) {
   }
   await loadTodoData(false);
   if (!redraw || app.asleep) return;   // a blank screen stays blank; the data is ready for waking
-  if (app.page === "dash") await redrawDash();
+  if (app.page === "hub") await redrawHub();
+  else if (app.page === "dash") await redrawDash();
   else if (app.page === "appts" || app.page === "tickets" || app.page === "todos") await show(app.page);
 }
 
@@ -395,6 +521,7 @@ async function loadTodoData(redraw = true) {
   if (redraw && app.asleep) return;
   if (redraw && app.page === "todos") await show("todos");
   if (redraw && app.page === "dash") await redrawDash();
+  if (redraw && app.page === "hub") await redrawHub();
 }
 
 // In place, unless the to-do line in the list changed (a list can't be edited in place).
@@ -431,7 +558,7 @@ async function toggleTodo() {
 // ---------------------------------------------------------------------------
 
 // Mid-conversation or mid-recording never counts as idle.
-const busyNow = () => app.recording || app.busy || app.countdown > 0
+const busyNow = () => app.recording || app.busy || app.countdown > 0 || (app.page === "work" && work.busy())
   || (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step));
 
 function armSleep() {
@@ -446,7 +573,8 @@ async function goToSleep() {
   if (busyNow()) return armSleep();
   clearHomeTimer();
   // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
-  if (app.page === "voice" || app.page === "detail" || app.page === "todo") app.page = app.page === "todo" ? "todos" : "dash";
+  if (app.page === "voice" || app.page === "detail" || app.page === "todo") app.page = app.page === "todo" ? "todos" : app.root;
+  if (app.page === "work") work.settle();
   app.asleep = true;
   await app.bridge.rebuildPageContainer({
     containerTotalNum: 1,
@@ -466,6 +594,8 @@ async function checkWish() {
   app.lastWish = wish.id!;
   armSleep();
   if (wish.screen === "todos") return openTodos();
+  if (wish.screen === "hub") return show("hub");
+  if (wish.screen === "work") return openWork();
   if (wish.screen === "spec" && wish.arg) {
     await show("voice");
     newConversationIfDone();
@@ -625,8 +755,8 @@ async function showSheet(bowler: SpecBowler, said: string) {
 }
 
 async function onSpecGesture(g: Gesture) {
-  // Back is always the dashboard: EDITH can be opened over a sheet, so app.back may be the sheet itself.
-  if (!app.spec || g === "double") return show("dash");
+  // Back is the hub or the dashboard: EDITH can be opened over a sheet, so app.back may be the sheet itself.
+  if (!app.spec || g === "double") return show(app.root);
   if (g === "press") {
     app.specPart = (app.specPart + 1) % specParts(app.spec.snapshot).length;
     // Each time the span comes round it starts on the type the sheet shows.
@@ -774,7 +904,7 @@ async function onMenu(id: number) {
     await show("voice");
     return startRecording(false);
   }
-  if (id === 2) return loadData();
+  if (id === 2) { loadHubData(); if (app.page === "hub") work.load(false); return loadData(); }
   if (id === 3) {
     app.place = PLACES[(PLACES.indexOf(app.place) + 1) % PLACES.length];
     await app.bridge?.setLocalStorage("place", app.place);
@@ -793,13 +923,24 @@ async function onMenu(id: number) {
 }
 
 async function onEvent(ev: EvenHubEvent) {
-  if (ev.audioEvent) return onAudio(ev.audioEvent.audioPcm);
-  if (ev.menuItemClickEvent?.itemID) return onMenu(ev.menuItemClickEvent.itemID);
+  if (ev.audioEvent) {
+    if (app.page === "work" && work.onAudio(ev.audioEvent.audioPcm)) return;
+    return onAudio(ev.audioEvent.audioPcm);
+  }
+  if (ev.menuItemClickEvent?.itemID) {
+    armSleep();
+    return app.page === "work" ? work.onMenu(ev.menuItemClickEvent.itemID) : onMenu(ev.menuItemClickEvent.itemID);
+  }
   const g = gestureOf(ev);
   if (!g) return;
   // Asleep: a touch only wakes the screen (holding to talk still works).
   if (app.asleep && g !== "hold" && g !== "release") return show(app.page);
   armSleep();
+
+  // Work Tickets runs its own screens; holding on its list still talks to EDITH.
+  if (app.page === "work" && !(g === "hold" && work.atList())) {
+    return work.onGesture(g as WorkGesture, ev.listEvent?.currentSelectItemIndex ?? 0);
+  }
 
   if (g === "hold") {
     if (app.page !== "voice") await show("voice");
@@ -809,8 +950,14 @@ async function onEvent(ev: EvenHubEvent) {
   if (app.recording) return g === "press" ? stopRecording() : undefined;
   if (g === "up" || g === "down") return app.page === "spec" ? onSpecGesture(g) : undefined;
 
-  if (app.page === "dash") {
+  if (app.page === "hub") {
     if (g === "double") return app.bridge?.shutDownPageContainer(1);   // the system's exit dialog
+    if (g !== "press") return;
+    const a = app.hubApps[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    return a ? openApp(a.id) : undefined;
+  }
+  if (app.page === "dash") {
+    if (g === "double") return show("hub");
     if (g !== "press") return;
     const i = ev.listEvent?.currentSelectItemIndex ?? 0;
     if (i === 0) return openTodos();
@@ -827,7 +974,7 @@ async function onEvent(ev: EvenHubEvent) {
   }
   if (app.page === "detail") return g === "press" || g === "double" ? show(app.back) : undefined;
   if (app.page === "todos") {
-    if (g === "double") return show("dash");
+    if (g === "double") return show(app.root);
     const row = app.todoRows[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
     if (g === "press" && row?.todo) { app.todo = row.todo; return show("todo"); }
     if (g === "press" && !app.todos && hasEdith()) return loadTodoData();   // "Couldn't load": press to retry
@@ -840,7 +987,7 @@ async function onEvent(ev: EvenHubEvent) {
   }
   if (app.page === "spec") return onSpecGesture(g);
   if (app.page === "pick") {
-    if (g === "double") return show("dash");
+    if (g === "double") return show(app.root);
     const b = app.bowlers[ev.listEvent?.currentSelectItemIndex ?? 0];
     if (g === "press" && b) {
       try { return await showSheet(b, b.name); }
@@ -900,7 +1047,49 @@ function wirePhone() {
     await app.bridge?.setLocalStorage("edithCode", app.edithCode);
     if (note) note.textContent = "Saved. The glasses are updated.";
     await show(app.page === "todo" ? "todos" : app.page === "voice" || app.page === "detail" ? app.back : app.page);
-    await loadData();
+    await Promise.all([loadData(), loadHubData()]);
+  });
+  wireWorkPhone();
+}
+
+// Work Tickets' own settings: the TICKETS_SECRET password and the one-time
+// Outlook sign-in, the same as the separate Work Tickets app had.
+function syncWorkPhone() {
+  const pw = document.querySelector<HTMLInputElement>("#workPassword");
+  if (pw && document.activeElement !== pw) pw.value = work.password;
+}
+
+function wireWorkPhone() {
+  const note = (msg: string) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; };
+  document.querySelector<HTMLFormElement>("#workSettings")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    work.setPassword(document.querySelector<HTMLInputElement>("#workPassword")?.value || "");
+    await app.bridge?.setLocalStorage("workPassword", work.password);
+    note("Saved. Loading your tickets…");
+    await work.load(app.page === "work");
+    if (!/Offline/.test(work.summary())) note("Saved. The glasses are updated.");
+  });
+  document.querySelector<HTMLButtonElement>("#connect")?.addEventListener("click", async () => {
+    try {
+      const out = await work.connectStart();
+      const box = document.querySelector<HTMLElement>("#code");
+      if (box) {
+        box.textContent = "";
+        const a = document.createElement("a");
+        a.href = out.url; a.textContent = out.url;
+        const b = document.createElement("b");
+        b.textContent = out.code;
+        box.append("Open ", a, " and enter ", b, ", sign in with your work account, then tap Done.");
+      }
+      document.querySelector<HTMLElement>("#done")!.hidden = false;
+    } catch (err) { note((err as Error).message); }
+  });
+  document.querySelector<HTMLButtonElement>("#done")?.addEventListener("click", async () => {
+    try {
+      const out = await work.connectCheck();
+      note(out.say);
+      if (out.connected) await work.load(app.page === "work");
+    } catch (err) { note((err as Error).message); }
   });
 }
 
@@ -926,15 +1115,26 @@ async function main() {
   if (sleepSaved !== "" && SLEEP_CHOICES.includes(Number(sleepSaved))) app.sleepAfter = Number(sleepSaved);
   syncPhone();
 
-  await bridge.createStartUpPageContainer(dashPage() as never);
+  work.setPassword((await bridge.getLocalStorage("workPassword")) || "");
+  syncWorkPhone();
+  try { app.battery = (await bridge.getDeviceInfo())?.status?.batteryLevel ?? null; } catch { /* no glasses yet */ }
+  bridge.onDeviceStatusChanged((st) => {
+    if (typeof st.batteryLevel === "number" && st.batteryLevel !== app.battery) { app.battery = st.batteryLevel; redrawHub(); }
+  });
+
+  await bridge.createStartUpPageContainer(hubPage() as never);
   armSleep();
   bridge.onEvenHubEvent((ev) => { onEvent(ev).catch((err) => console.error(err)); });
   // The glasses mic can only open once the startup page exists.
   if (app.handsFree) await bridge.audioControl(true, AudioInputSource.Glasses);
-  await loadData();
+  await loadWhere();
+  await Promise.all([loadData(), loadHubData(), work.load(false)]);
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
+  setInterval(() => { loadHubData(); }, HUB_EVERY_MS);
+  setInterval(() => { if (app.page !== "work") work.load(false); }, WORK_EVERY_MS);
+  setInterval(() => { loadWhere(); }, WHERE_EVERY_MS);
   setInterval(() => { checkWish().catch((err) => console.warn("Show me:", err)); }, WISH_EVERY_MS);
 }
 
-main().catch((err) => console.error("Pro Shop failed to start:", err));
+main().catch((err) => console.error("EDITH failed to start:", err));

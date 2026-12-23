@@ -1,20 +1,30 @@
 {
   "package_id": "com.perfexxxxion.proshop",
   "edition": "202601",
-  "name": "Pro Shop",
-  "version": "0.4.1",
+  "name": "EDITH",
+  "version": "0.5.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Reads today's appointments, open tickets and bowlers' spec sheets, talks to the shop's Jarvis assistant, and reads and ticks off your to-dos on the EDITH Mac mini at home (over Tailscale).",
-      "whitelist": ["https://ngghyuvykqqklztvvmld.supabase.co", "https://bkvijjqhyiyfkuavmerh.supabase.co", "http://100.125.75.56:8790"]
+      "desc": "The hub's API credits, weather and to-dos, and your to-do list, from the EDITH Mac mini at home (over Tailscale); today's appointments, open tickets and bowlers' spec sheets from the shop's databases; and your work helpdesk tickets through your own Supabase function.",
+      "whitelist": [
+        "https://ngghyuvykqqklztvvmld.supabase.co",
+        "https://bkvijjqhyiyfkuavmerh.supabase.co",
+        "http://100.125.75.56:8790"
+      ]
+    },
+    {
+      "name": "location",
+      "desc": "The hub shows the weather where you are. Only a rounded spot (about a mile) goes to your own Mac mini."
     },
     {
       "name": "g2-microphone",
-      "desc": "Hold to talk: what you say is sent to Jarvis to book, order, invoice or update work orders."
+      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a work ticket."
     }
   ],
-  "supported_languages": ["en"]
+  "supported_languages": [
+    "en"
+  ]
 }

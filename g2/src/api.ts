@@ -3,8 +3,9 @@
 // and does all the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBowlers, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoAppointments, demoBowlers, demoHub, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
 import type { ScreenWish, Todo } from "./todo";
+import type { HubInfo } from "./hub";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
 
 export const SUPABASE_URL = "https://ngghyuvykqqklztvvmld.supabase.co";
@@ -137,4 +138,12 @@ export async function ask(e: Edith, text: string, location: Place): Promise<{ sa
   if (isDemo()) return { say: "Done: plug thumb on Sample Bowler's Storm NU Blue.", done: true };
   // The bridge itself answers within 22 seconds ("On it", with the rest sent to the phone).
   return edith(e, "/app/ask", { text, location }, 35000);
+}
+
+// The hub's home screen: API credits left, the weather where the phone is,
+// and how many to-dos are open. The Mac holds the Anthropic admin key.
+export async function loadHub(e: Edith, where?: { lat: number; lon: number } | null): Promise<HubInfo> {
+  if (isDemo()) return demoHub();
+  const q = where ? `?lat=${where.lat.toFixed(2)}&lon=${where.lon.toFixed(2)}` : "";
+  return edith<HubInfo>(e, `/app/hub${q}`, undefined, 20000);
 }

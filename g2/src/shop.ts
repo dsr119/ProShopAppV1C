@@ -194,3 +194,10 @@ export function toBase64(chunks: Uint8Array[]): string {
 export function fitPage(text: string, max = 950): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
+
+/** For the hub's app list: "2 appts today · 3 tickets". */
+export function shopSummary(appts: Appointment[], tickets: Ticket[], place: Place, today: string): string {
+  const a = upcoming(appts, place).filter((x) => x.appt_date === today).length;
+  const t = openTickets(tickets, place, today).length;
+  return `${a || "no"} appt${a === 1 ? "" : "s"} today · ${t} ticket${t === 1 ? "" : "s"}`;
+}

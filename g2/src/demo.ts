@@ -6,6 +6,7 @@ import { addDays } from "./shop";
 import type { SpecBowler } from "./api";
 import type { SpecSheet } from "./spec";
 import type { Todo } from "./todo";
+import type { HubInfo } from "./hub";
 
 export const isDemo = () => typeof location !== "undefined" && /[?&]demo\b/.test(location.search);
 
@@ -78,4 +79,13 @@ export function demoTodos(today: string): Todo[] {
     t(4, "Renew the website domain", null),
     t(5, "Restock grips", today, { done: true }),
   ];
+}
+
+export function demoHub(): HubInfo {
+  return {
+    credits: { ready: true, left: 31.42, topUp: 50, since: "2026-12-01", spentSince: 18.58, spentMonth: 18.58,
+      asOf: new Date(Date.now() - 5 * 3600_000).toISOString() },
+    weather: { temp: 34, sky: "Cloudy", high: 38, low: 27, rain: 30 },
+    todosOpen: 5,
+  };
 }

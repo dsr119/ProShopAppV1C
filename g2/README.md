@@ -1,12 +1,37 @@
-# Pro Shop on the Even G2
+# EDITH on the Even G2
+
+Our own home screen for the glasses, with the apps we've made inside it.
+(Even apps can't open each other, so this is one app with everything in it.)
+
+## The hub (home screen)
+
+- **Top line:** the time, the date, the glasses battery, and what holding does.
+- **Weather** where the phone is (Open-Meteo, through the Mac; the app asks
+  for location once). Without location, the Mac's own `weather.lat/lon` is used.
+- **API credits:** roughly how much Anthropic API money is left, this month's
+  spend, and how fresh the numbers are. Anthropic has no balance number for
+  apps, so the Mac works it out from an Admin API key and the last top-up
+  (edith-agent `docs/mac-setup.md`, "The glasses hub"). Anthropic's numbers
+  run 4 to 24 hours behind.
+- **Apps:** Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH, each
+  with a one-line count. Press to go in; double press inside comes back to the
+  hub. Double press on the hub exits. Hold anywhere to talk to EDITH.
+- **Work Tickets** (`src/work/`) is the separate Work Tickets app
+  (`../g2-tickets`) moved in: same screens, its own password and Outlook
+  sign-in on the phone screen. `src/work/tickets.ts` is a copy of
+  `g2-tickets/src/tickets.ts`; keep them the same while both exist.
+- "Hey Even, show the home screen" / "show my work tickets" switch to them
+  while the app is open (`edith show hub` / `edith show work` on the Mac).
+
+## Pro Shop
 
 The day board and EDITH (the shop's voice assistant, Jarvis on the shop
 laptop) on your glasses.
 
-- **Dashboard** (the main screen): the time and date, today's appointments
+- **Dashboard** (Pro Shop's main screen): the time and date, today's appointments
   and the next one coming, and open tickets with the urgent and overdue ones
   first. Below that: **All appointments**, **All tickets**, **Talk to EDITH**.
-  Swipe to move, press to open. Double press here exits the app.
+  Swipe to move, press to open. Double press here goes back to the hub.
 - **All appointments** lists every booking from today out two weeks;
   **All tickets** lists every open ticket. Press one for its details. Double
   press goes back.
@@ -35,7 +60,7 @@ laptop) on your glasses.
   3. **Thumb:** forward, reverse, left and right pitch around the slug and
      hole size, with the insert type.
 
-  **Press** for the next part, **double press** to go back to the dashboard.
+  **Press** for the next part, **double press** to go back (to the hub, or the dashboard if you came from Pro Shop).
   No-thumb sheets only have the fingers. Sheets are read-only here. They're
   looked up directly, not by EDITH, so they don't use Claude at all.
 - **Hands-free** (menu → Start hands-free): the mic stays open while the app
@@ -118,9 +143,9 @@ allow inbound TCP 5173 on the Private profile if the phone can't connect.
 
 ```bash
 evenhub login
-npm run pack                     # builds proshop.ehpk
-evenhub create proshop.ehpk --name "Pro Shop" --tagline "Jarvis on your glasses"   # first time
-evenhub upload proshop.ehpk -m "What changed"                                       # after that
+npm run pack                     # builds edith.ehpk
+evenhub create edith.ehpk --name "EDITH" --tagline "Your apps on your glasses"   # first time
+evenhub upload edith.ehpk -m "What changed"                                      # after that (same package id as Pro Shop, so it updates it)
 ```
 
 Then promote the build to Beta and add yourself as a tester (see the Even Hub
