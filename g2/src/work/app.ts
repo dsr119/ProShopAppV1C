@@ -238,6 +238,8 @@ export function createWorkTickets(host: WorkHost) {
       await show("list");
       await load(true);
     },
+    /** The list or ticket screen as it stands, to draw under EDITH's pop-up. */
+    layout: () => (s.page === "ticket" && s.open ? ticketPage() : listPage()),
     /** Redraws whatever was on screen (after the lenses wake). */
     redraw: () => show(s.page === "voice" && !s.open ? "list" : s.page),
     /** Going to sleep: a reply in progress isn't worth coming back to. */

@@ -13,6 +13,11 @@ Our own home screen for the glasses, with the apps we've made inside it.
   apps, so the Mac works it out from an Admin API key and the last top-up
   (edith-agent `docs/mac-setup.md`, "The glasses hub"). Anthropic's numbers
   run 4 to 24 hours behind.
+- **Talking to EDITH pops up** in a box over the bottom of the screen you're
+  on (hold anywhere), instead of taking over the whole display. The glasses
+  draw boxes see-through, so whatever the box would cover is hidden while
+  it's up; the top of the screen (clock, weather, credits, a list's title)
+  stays. Double press or press when done to close it.
 - **Apps:** Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH, each
   with a one-line count. Press to go in; double press inside comes back to the
   hub. Double press on the hub exits. Hold anywhere to talk to EDITH.

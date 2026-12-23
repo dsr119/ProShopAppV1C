@@ -341,8 +341,10 @@ function detailPage() {
   return { containerTotalNum: 1, textObject: [text(4, "detail", 0, H, fitPage(`${app.detail}\n\n(press to go back)`), 1)], menuObject: menu() };
 }
 
+// The pop-up holds about five lines: the latest exchange (its end, if long) and what to do next.
+const POP_CHARS = 230;
 function voiceText(): string {
-  const convo = app.log.slice(-4).join("\n\n");
+  let convo = app.log.slice(-2).join("\n");
   const prompt = {
     listening: (app.wantSpecName ? "Spec sheet: say the bowler's name\n" : "")
       + (app.holdToTalk ? "● Listening… release to send" : "● Listening… press when done"),
@@ -356,12 +358,56 @@ function voiceText(): string {
       ? (app.handsFree ? "Just answer, or hold to talk" : "Hold to answer")
       : (app.handsFree ? 'Press: back · "Hey EDITH" for more' : "Press: back · Hold: something else"),
     error: "Press: back · Hold: try again",
-  }[app.step];
-  return fitPage(convo ? `${convo}\n\n${prompt}` : prompt);
+  }[app.step].replace("\n\n", "\n");
+  const room = POP_CHARS - prompt.length;
+  if (convo.length > room) convo = room > 20 ? `…${convo.slice(-(room - 1))}` : "";
+  return convo ? `${convo}\n${prompt}` : prompt;
 }
 
-function voicePage() {
-  return { containerTotalNum: 1, textObject: [text(5, "voice", 0, H, voiceText(), 1)], menuObject: menu() };
+// Talking to EDITH pops up over the bottom of whatever is on screen. The
+// glasses draw boxes see-through, so the parts of the page underneath that
+// the pop-up would cover are left out; what's above it (the clock, the
+// weather and credits, a list's title) stays, dimmed and unable to take
+// touches. Every container gets a z-order (the SDK wants all or none).
+const POP = { id: 20, name: "voice", x: 6, y: 134, w: W - 12, h: H - 136 };
+
+type Layout = { containerTotalNum: number; textObject?: object[]; listObject?: object[]; menuObject?: unknown };
+
+function pageLayout(page: Page): Layout | null {
+  switch (page) {
+    case "hub": return hubPage();
+    case "dash": return dashPage();
+    case "appts": case "tickets": return listPage(page);
+    case "detail": return detailPage();
+    case "spec": return specPage();
+    case "pick": return pickPage();
+    case "todos": return todosPage();
+    case "todo": return todoPage();
+    case "work": return work.layout() as Layout | null;
+    default: return null;
+  }
+}
+
+function voicePage(): Layout {
+  const under = pageLayout(app.back);
+  const pop = { xPosition: POP.x, yPosition: POP.y, width: POP.w, height: POP.h, containerID: POP.id, containerName: POP.name,
+    content: voiceText(), isEventCapture: 1, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 8 };
+  if (!under) return { containerTotalNum: 1, textObject: [pop], menuObject: menu() };
+  let z = 0;
+  // Underneath: no touches, and text dimmed so the pop-up stands out.
+  const quiet = (o: object, dim: boolean) => {
+    const c = o as Record<string, unknown>;
+    return { ...c, isEventCapture: 0, zOrderIndex: z++, ...(dim ? { textColor: Math.min(Number(c.textColor ?? 4), 2) } : {}) };
+  };
+  const above = (o: object) => { const c = o as { yPosition?: number; height?: number }; return (c.yPosition ?? 0) + (c.height ?? 0) <= POP.y; };
+  const lists = (under.listObject || []).filter(above).map((c) => quiet(c, false));
+  const texts = (under.textObject || []).filter(above).map((c) => quiet(c, true));
+  return {
+    containerTotalNum: lists.length + texts.length + 1,
+    textObject: [...texts, { ...pop, zOrderIndex: z++ }],
+    ...(lists.length ? { listObject: lists } : {}),
+    menuObject: menu(),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -464,17 +510,14 @@ async function show(page: Page) {
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
   app.page = page;
   if (page === "work") return work.redraw();
-  const layout = page === "hub" ? hubPage() : page === "dash" ? dashPage() : page === "appts" || page === "tickets" ? listPage(page)
-    : page === "detail" ? detailPage() : page === "spec" ? specPage() : page === "pick" ? pickPage()
-    : page === "todos" ? todosPage() : page === "todo" ? todoPage() : voicePage();
-  await app.bridge.rebuildPageContainer(layout as never);
+  await app.bridge.rebuildPageContainer((page === "voice" ? voicePage() : pageLayout(page)) as never);
 }
 
 // Voice page updates in place: no flicker while the conversation moves on.
 async function refreshVoice() {
   if (!app.bridge) return;
   if (app.page !== "voice") return show("voice");
-  await app.bridge.textContainerUpgrade({ containerID: 5, containerName: "voice", content: voiceText() } as never);
+  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
 }
 
 // The dashboard updates in place every minute: the clock and both boxes.
