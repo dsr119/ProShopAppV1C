@@ -22,6 +22,11 @@
 //   Show me   Ask "Hey Even, show my to-dos" (or the appointments, tickets,
 //             the dashboard, or someone's spec sheet) while this app is open,
 //             and it switches there within a few seconds.
+//   Sleep     after the minutes set on the phone (default 2) with no touch,
+//             the lenses go blank (black pixels are off on the G2; apps can't
+//             turn the display off). Any touch wakes it to where you were;
+//             that first touch does nothing else. "Show me…" and "Hey EDITH"
+//             wake it too.
 //   Menu      (tap, then long press) Talk to EDITH, Spec sheet, To-do,
 //             Refresh, Switch house, Start / Stop hands-free.
 //
@@ -52,6 +57,8 @@ const WAKE_WAIT_MS = 8000;            // after a bare "Hey EDITH", how long to w
 const ANSWER_WAIT_MS = 30000;         // after EDITH asks something, how long an answer needs no wake word
 const BACK_HOME_MS = 20000;           // hands-free: an answer stays up this long, then back
 const WISH_EVERY_MS = 4000;           // how often to ask the Mac which screen EDITH wants
+const SLEEP_CHOICES = [0, 30, 60, 120, 300, 600];   // seconds; 0 = never (phone setting)
+const SLEEP_DEFAULT = 120;
 
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
@@ -103,6 +110,10 @@ const app = {
   todoError: "",
   lastWish: "",                  // the last "show me…" already acted on
   navShown: "",                  // the to-do line on the dashboard as last drawn
+  // sleep: a blank page after a while with no touch
+  sleepAfter: SLEEP_DEFAULT,     // seconds, 0 = never
+  asleep: false,
+  sleepTimer: 0 as ReturnType<typeof setTimeout> | 0,
 };
 
 const hasPassword = () => !!app.password || isDemo();
@@ -324,6 +335,8 @@ function pickPage() {
 
 async function show(page: Page) {
   if (!app.bridge) return;
+  // Redraws from the minute refresh don't count as activity; waking does.
+  if (app.asleep) { app.asleep = false; armSleep(); }
   if (page !== "voice") { clearHomeTimer(); app.wantSpecName = false; }
   // Details and EDITH go back to wherever they were opened from.
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
@@ -343,7 +356,7 @@ async function refreshVoice() {
 
 // The dashboard updates in place every minute: the clock and both boxes.
 async function refreshDash() {
-  if (!app.bridge || app.page !== "dash") return;
+  if (!app.bridge || app.page !== "dash" || app.asleep) return;
   const today = shopToday();
   const up = (id: number, name: string, content: string) =>
     app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
@@ -366,7 +379,7 @@ async function loadData(redraw = true) {
     console.warn(app.updated);
   }
   await loadTodoData(false);
-  if (!redraw) return;
+  if (!redraw || app.asleep) return;   // a blank screen stays blank; the data is ready for waking
   if (app.page === "dash") await redrawDash();
   else if (app.page === "appts" || app.page === "tickets" || app.page === "todos") await show(app.page);
 }
@@ -381,6 +394,7 @@ async function loadTodoData(redraw = true) {
     app.todoError = (err as Error).message;
     console.warn("To-dos:", app.todoError);
   }
+  if (redraw && app.asleep) return;
   if (redraw && app.page === "todos") await show("todos");
   if (redraw && app.page === "dash") await redrawDash();
 }
@@ -413,6 +427,36 @@ async function toggleTodo() {
   return show("todos");
 }
 
+// ---------------------------------------------------------------------------
+// Sleep: the SDK can't switch the display off, but a page with nothing on
+// it lights no pixels, which looks (and saves power) the same.
+// ---------------------------------------------------------------------------
+
+// Mid-conversation or mid-recording never counts as idle.
+const busyNow = () => app.recording || app.busy || app.countdown > 0
+  || (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step));
+
+function armSleep() {
+  if (app.sleepTimer) clearTimeout(app.sleepTimer);
+  app.sleepTimer = 0;
+  if (!app.sleepAfter) return;
+  app.sleepTimer = setTimeout(() => { goToSleep().catch((err) => console.warn("Sleep:", err)); }, app.sleepAfter * 1000);
+}
+
+async function goToSleep() {
+  if (!app.bridge || app.asleep) return;
+  if (busyNow()) return armSleep();
+  clearHomeTimer();
+  // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
+  if (app.page === "voice" || app.page === "detail" || app.page === "todo") app.page = app.page === "todo" ? "todos" : "dash";
+  app.asleep = true;
+  await app.bridge.rebuildPageContainer({
+    containerTotalNum: 1,
+    textObject: [text(9, "sleep", 0, H, " ", 1)],
+    menuObject: menu(),
+  } as never);
+}
+
 // "Hey Even, show my to-dos": EDITH can't open this app, but while it's open
 // it asks the Mac every few seconds whether EDITH wants a screen up.
 async function checkWish() {
@@ -422,6 +466,7 @@ async function checkWish() {
   try { wish = newWish(await screenWish(edith()), app.lastWish); } catch { return; }
   if (!wish) return;
   app.lastWish = wish.id!;
+  armSleep();
   if (wish.screen === "todos") return openTodos();
   if (wish.screen === "spec" && wish.arg) {
     await show("voice");
@@ -666,6 +711,7 @@ async function onPhrase(chunks: Uint8Array[]) {
     }
     if (!awaiting) newConversationIfDone();
     app.awaitUntil = 0;
+    armSleep();
     await confirmThenSend(command);
   } catch (err) {
     console.warn("Hands-free phrase not heard:", (err as Error).message);
@@ -754,6 +800,9 @@ async function onEvent(ev: EvenHubEvent) {
   if (ev.menuItemClickEvent?.itemID) return onMenu(ev.menuItemClickEvent.itemID);
   const g = gestureOf(ev);
   if (!g) return;
+  // Asleep: a touch only wakes the screen (holding to talk still works).
+  if (app.asleep && g !== "hold" && g !== "release") return show(app.page);
+  armSleep();
 
   if (g === "hold") {
     if (app.page !== "voice") await show("voice");
@@ -835,6 +884,8 @@ function syncPhone() {
   if (pw && document.activeElement !== pw) pw.value = app.password;
   if (place) place.value = app.place;
   if (url && document.activeElement !== url) url.value = app.edithUrl;
+  const sleep = document.querySelector<HTMLSelectElement>("#sleepAfter");
+  if (sleep) sleep.value = String(app.sleepAfter);
   if (code && document.activeElement !== code) code.value = app.edithCode;
 }
 
@@ -849,6 +900,9 @@ function wirePhone() {
     app.edithCode = (document.querySelector<HTMLInputElement>("#edithCode")?.value || "").replace(/\s+/g, "");
     await app.bridge?.setLocalStorage("password", app.password);
     await app.bridge?.setLocalStorage("place", app.place);
+    const sleep = Number(document.querySelector<HTMLSelectElement>("#sleepAfter")?.value);
+    app.sleepAfter = SLEEP_CHOICES.includes(sleep) ? sleep : SLEEP_DEFAULT;
+    await app.bridge?.setLocalStorage("sleepAfter", String(app.sleepAfter));
     await app.bridge?.setLocalStorage("edithUrl", app.edithUrl);
     await app.bridge?.setLocalStorage("edithCode", app.edithCode);
     if (note) note.textContent = "Saved. The glasses are updated.";
@@ -869,9 +923,12 @@ async function main() {
   app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasPassword();
   app.edithUrl = (await bridge.getLocalStorage("edithUrl")) || EDITH_DEFAULT_URL;
   app.edithCode = (await bridge.getLocalStorage("edithCode")) || "";
+  const sleepSaved = await bridge.getLocalStorage("sleepAfter");
+  if (sleepSaved !== "" && SLEEP_CHOICES.includes(Number(sleepSaved))) app.sleepAfter = Number(sleepSaved);
   syncPhone();
 
   await bridge.createStartUpPageContainer(dashPage() as never);
+  armSleep();
   bridge.onEvenHubEvent((ev) => { onEvent(ev).catch((err) => console.error(err)); });
   // The glasses mic can only open once the startup page exists.
   if (app.handsFree) await bridge.audioControl(true, AudioInputSource.Glasses);

@@ -56,6 +56,13 @@ laptop) on your glasses.
   the glasses there within a few seconds. Even doesn't let an agent open an
   app, so EDITH leaves a note on the Mac (`edith show`) that this app checks
   every 4 seconds.
+- **Sleep:** after a set time with no touch (phone setting: 30 s to 10 min, or
+  never; default 2 min) the lenses go blank. The SDK can't turn the display off,
+  but a page with nothing on it lights no pixels. Any touch wakes it where you
+  were (an EDITH answer or a detail card wakes to the dashboard or list
+  instead), and that first touch does nothing else. Hold to talk works straight
+  from sleep; "show me…" and hands-free "Hey EDITH" wake it too. The app keeps
+  running; double press on the dashboard to really exit.
 - **Menu** (tap, then long press): Talk to EDITH, Spec sheet, To-do, Start/Stop hands-free,
   Refresh, Switch house (Valley, South Side, Both).
 - **Phone screen:** the EDITH password (the `ALEXA_SHARED_SECRET`), the house, and for the to-dos
