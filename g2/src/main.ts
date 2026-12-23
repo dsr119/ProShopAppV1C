@@ -4,8 +4,8 @@
 //             All appointments, All tickets, Talk to EDITH. Double press exits.
 //   Lists     every booking from today on / every open ticket. Press one
 //             for its details; double press goes back.
-//   Hold      talk to EDITH (the shop's voice assistant, Jarvis on the
-//             laptop). Release, and the glasses show what was heard: press
+//   Hold      talk to EDITH (OpenClaw on the Mac mini, the same agent as
+//             "Hey Even"; the shop's Supabase one if the Mac is off). Release, and the glasses show what was heard: press
 //             to send it, hold to say it again, double press to drop it.
 //   Hands-free  (menu) the mic stays open while the app is; "Hey EDITH,
 //             make a work order" shows the words and sends them after a
@@ -30,8 +30,8 @@
 //   Menu      (tap, then long press) Talk to EDITH, Spec sheet, To-do,
 //             Refresh, Switch house, Start / Stop hands-free.
 //
-// The phone screen holds the settings: the EDITH password, the house, and
-// the Mac mini's address and glasses code for the to-dos.
+// The phone screen holds the settings: the Mac mini's address and
+// glasses code, the house, and optionally the EDITH password (the fallback).
 import {
   AudioInputSource,
   OsEventTypeList,
@@ -39,7 +39,8 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadSpecSheet, loadTickets, loadTodos, screenWish, setTodoDone,
+import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadSpecSheet, loadTickets, loadTodos, macAsk, macTranscribe,
+  screenWish, setTodoDone,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
@@ -48,6 +49,7 @@ import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shop
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
+import { firstThatHears, routes, type Route } from "./voice";
 import { newWish, todoNav, todoRows, type Todo, type TodoRow } from "./todo";
 
 const W = 576, H = 288;
@@ -57,6 +59,7 @@ const WAKE_WAIT_MS = 8000;            // after a bare "Hey EDITH", how long to w
 const ANSWER_WAIT_MS = 30000;         // after EDITH asks something, how long an answer needs no wake word
 const BACK_HOME_MS = 20000;           // hands-free: an answer stays up this long, then back
 const WISH_EVERY_MS = 4000;           // how often to ask the Mac which screen EDITH wants
+const MAC_DOWN_MS = 60000;            // after the Mac doesn't answer, try the shop's EDITH first for this long
 const SLEEP_CHOICES = [0, 30, 60, 120, 300, 600];   // seconds; 0 = never (phone setting)
 const SLEEP_DEFAULT = 120;
 
@@ -86,6 +89,8 @@ const app = {
   heard: "",
   state: "",                // the assistant's conversation state, carried between turns
   done: true,
+  route: "mac" as Route,    // which EDITH heard the last words, and gets them
+  macDownUntil: 0,
   log: [] as string[],      // this conversation, newest last, for the voice page
   // hands-free
   handsFree: false,
@@ -116,7 +121,7 @@ const app = {
   sleepTimer: 0 as ReturnType<typeof setTimeout> | 0,
 };
 
-const hasPassword = () => !!app.password || isDemo();
+const hasVoice = () => !!app.password || !!app.edithCode || isDemo();
 const hasEdith = () => !!app.edithCode || isDemo();
 const edith = (): Edith => ({ url: app.edithUrl || EDITH_DEFAULT_URL, code: app.edithCode });
 
@@ -145,7 +150,7 @@ const nav = () => [todoNav(app.todos, shopToday()), "▶ All appointments", "▶
 
 function headLine(): string {
   const now = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-  const hint = !hasPassword() ? "Set password on phone" : app.handsFree ? '● Say "Hey EDITH"' : "Hold: EDITH";
+  const hint = !hasVoice() ? "Set code on phone" : app.handsFree ? '● Say "Hey EDITH"' : "Hold: EDITH";
   return `${now} · ${longDate(shopToday())} · ${app.place}   ${hint}`;
 }
 
@@ -485,13 +490,27 @@ function newConversationIfDone() {
   if (app.done) { app.state = ""; app.log = []; }
 }
 
+// Audio to words, by the Mac or (if it can't be reached) the shop's EDITH.
+async function hear(chunks: Uint8Array[]) {
+  const audio = toBase64(chunks);
+  if (isDemo()) return transcribe("", audio);
+  const order = routes({ mac: !!app.edithCode, shop: !!app.password, macDownUntil: app.macDownUntil,
+    talkingTo: app.done ? null : app.route });
+  const { route, out } = await firstThatHears(order,
+    (r) => (r === "mac" ? macTranscribe(edith(), audio) : transcribe(app.password, audio)),
+    (r) => { if (r === "mac") app.macDownUntil = Date.now() + MAC_DOWN_MS; });
+  if (route === "mac") app.macDownUntil = 0;
+  app.route = route;
+  return out;
+}
+
 async function startRecording(holdToTalk: boolean) {
   if (!app.bridge || app.recording) return;
   stopCountdown();
   clearHomeTimer();
-  if (!hasPassword()) {
+  if (!hasVoice()) {
     app.step = "error";
-    app.log = ["Set the EDITH password on your phone first."];
+    app.log = ["Set the glasses code on your phone first."];
     return refreshVoice();
   }
   newConversationIfDone();
@@ -517,7 +536,7 @@ async function stopRecording() {
   app.step = "hearing";
   await refreshVoice();
   try {
-    const out = await transcribe(app.password, toBase64(app.chunks));
+    const out = await hear(app.chunks);
     // People say the name while holding too; it isn't part of the request.
     const words = out.heard || "";
     const w = wakeSplit(words);
@@ -545,7 +564,8 @@ async function sendHeard() {
   app.step = "thinking";
   await refreshVoice();
   try {
-    const out = await ask(app.password, app.heard, app.state, app.place);
+    const out = app.route === "mac" && !isDemo() ? await macAsk(edith(), app.heard, app.place)
+      : await ask(app.password, app.heard, app.state, app.place);
     app.log.push(`You: ${app.heard}`, `EDITH: ${out.say || "…"}`);
     app.state = out.state || "";
     app.done = out.done !== false;
@@ -694,7 +714,7 @@ const listening = () => app.handsFree && !app.recording && !app.busy
 async function onPhrase(chunks: Uint8Array[]) {
   app.busy = true;
   try {
-    const out = await transcribe(app.password, toBase64(chunks));
+    const out = await hear(chunks);
     const words = out.heard || "";
     if (!words) return;
     const awaiting = Date.now() < app.awaitUntil;
@@ -723,9 +743,9 @@ async function onPhrase(chunks: Uint8Array[]) {
 
 async function setHandsFree(on: boolean) {
   if (!app.bridge) return;
-  if (on && !hasPassword()) {
+  if (on && !hasVoice()) {
     app.step = "error";
-    app.log = ["Set the EDITH password on your phone first."];
+    app.log = ["Set the glasses code on your phone first."];
     return refreshVoice();
   }
   app.handsFree = on;
@@ -920,7 +940,7 @@ async function main() {
   app.password = (await bridge.getLocalStorage("password")) || "";
   const saved = (await bridge.getLocalStorage("place")) as Place;
   if (PLACES.includes(saved)) app.place = saved;
-  app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasPassword();
+  app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasVoice();
   app.edithUrl = (await bridge.getLocalStorage("edithUrl")) || EDITH_DEFAULT_URL;
   app.edithCode = (await bridge.getLocalStorage("edithCode")) || "";
   const sleepSaved = await bridge.getLocalStorage("sleepAfter");

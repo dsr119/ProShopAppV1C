@@ -123,11 +123,12 @@ export const EDITH_DEFAULT_URL = "http://100.125.75.56:8790";
 
 export interface Edith { url: string; code: string }
 
-async function edith<T>(e: Edith, path: string, body?: unknown): Promise<T> {
+async function edith<T>(e: Edith, path: string, body?: unknown, timeoutMs = 10000): Promise<T> {
   const res = await fetch(`${e.url.replace(/\/+$/, "")}${path}`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${e.code}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),   // a Mac that's off never answers at all
   });
   const out = (await res.json().catch(() => ({}))) as T & { error?: string | { message?: string } };
   if (!res.ok) {
@@ -150,4 +151,15 @@ export async function setTodoDone(e: Edith, id: number, done: boolean): Promise<
 export async function screenWish(e: Edith): Promise<ScreenWish> {
   if (isDemo()) return { screen: null };
   return edith<ScreenWish>(e, "/app/screen");
+}
+
+// Hold-to-talk through the Mac: Whisper there turns the audio into words,
+// and OpenClaw (the agent behind "Hey Even") does the asking.
+export async function macTranscribe(e: Edith, audio: string): Promise<JarvisReply> {
+  return edith<JarvisReply>(e, "/app/listen", { audio }, 20000);
+}
+
+export async function macAsk(e: Edith, text: string, location: Place): Promise<JarvisReply> {
+  // The bridge itself answers within 22 seconds ("On it", with the rest sent to the phone).
+  return edith<JarvisReply>(e, "/app/ask", { text, location }, 35000);
 }

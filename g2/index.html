@@ -21,8 +21,8 @@
   <h1>Pro Shop on your G2</h1>
   <p>Settings live here; everything else happens on the glasses.</p>
   <form id="settings">
-    <label for="password">EDITH password</label>
-    <input id="password" type="password" autocomplete="off" placeholder="The ALEXA_SHARED_SECRET from Supabase" />
+    <label for="edithCode">Glasses code</label>
+    <input id="edithCode" type="password" autocomplete="off" placeholder="The same code as the Even app's custom agent" />
     <label for="place">House</label>
     <select id="place">
       <option>Valley</option>
@@ -38,10 +38,10 @@
       <option value="600">10 minutes</option>
       <option value="0">Never</option>
     </select>
-    <label for="edithUrl">EDITH Mac mini (for to-dos)</label>
+    <label for="edithUrl">EDITH Mac mini</label>
     <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
-    <label for="edithCode">Glasses code</label>
-    <input id="edithCode" type="password" autocomplete="off" placeholder="The same code as the Even app's custom agent" />
+    <label for="password">EDITH password (optional: voice when the Mac is off)</label>
+    <input id="password" type="password" autocomplete="off" placeholder="The ALEXA_SHARED_SECRET from Supabase" />
     <button type="submit">Save</button>
     <div id="saved"></div>
   </form>
