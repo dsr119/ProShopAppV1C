@@ -2,14 +2,14 @@
   "package_id": "com.perfexxxxion.proshop",
   "edition": "202601",
   "name": "Pro Shop",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Reads today's appointments, open tickets and bowlers' spec sheets, and talks to the shop's Jarvis assistant.",
-      "whitelist": ["https://ngghyuvykqqklztvvmld.supabase.co", "https://bkvijjqhyiyfkuavmerh.supabase.co"]
+      "desc": "Reads today's appointments, open tickets and bowlers' spec sheets, talks to the shop's Jarvis assistant, and reads and ticks off your to-dos on the EDITH Mac mini at home (over Tailscale).",
+      "whitelist": ["https://ngghyuvykqqklztvvmld.supabase.co", "https://bkvijjqhyiyfkuavmerh.supabase.co", "http://100.125.75.56:8790"]
     },
     {
       "name": "g2-microphone",

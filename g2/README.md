@@ -45,15 +45,37 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **Menu** (tap, then long press): Talk to EDITH, Spec sheet, Start/Stop hands-free,
+- **To-do** (top of the dashboard list, or menu → To-do): Doug's to-do list,
+  the same one as Punchlist and "Hey Even, what's on my to-do list". Overdue
+  first, then today, coming up, no date; starred first in each; ones finished
+  today at the bottom. Press one for its details, press again to tick it off
+  (or put a finished one back). It comes from the EDITH Mac mini at home over
+  Tailscale (`edith-agent` bridge, `/app/todos`), so Tailscale has to be on.
+- **"Show me…"**: while this app is open, "Hey Even, show my to-dos" (or the
+  appointments, tickets, dashboard, or "Austin Smith's spec sheet") switches
+  the glasses there within a few seconds. Even doesn't let an agent open an
+  app, so EDITH leaves a note on the Mac (`edith show`) that this app checks
+  every 4 seconds.
+- **Sleep:** after a set time with no touch (phone setting: 30 s to 10 min, or
+  never; default 2 min) the lenses go blank. The SDK can't turn the display off,
+  but a page with nothing on it lights no pixels. Any touch wakes it where you
+  were (an EDITH answer or a detail card wakes to the dashboard or list
+  instead), and that first touch does nothing else. Hold to talk works straight
+  from sleep; "show me…" and hands-free "Hey EDITH" wake it too. The app keeps
+  running; double press on the dashboard to really exit.
+- **Menu** (tap, then long press): Talk to EDITH, Spec sheet, To-do, Start/Stop hands-free,
   Refresh, Switch house (Valley, South Side, Both).
-- **Phone screen:** the EDITH password (the `ALEXA_SHARED_SECRET`) and the house. Fill them in once.
+- **Who answers:** the EDITH Mac mini. Whisper turns your words into text there,
+  and OpenClaw, the agent behind "Hey Even", answers. With the Mac off there is
+  no voice; the appointments, tickets and spec sheets still load.
+- **Phone screen:** the glasses code (the same one as the Even app's custom agent), the house, and
+  the Mac mini's address (already filled in). Fill them in once.
 
 ## How it fits together
 
 ```
-G2 mic → phone (this app) → alexa-work-order (Supabase): Deepgram turns the audio into words
-       → you confirm on the glasses → alexa-work-order again: Claude does it, says what it did
+G2 mic → phone (this app) → EDITH Mac mini (Tailscale): Whisper turns the audio into words
+       → you confirm on the glasses → OpenClaw on the Mac does it, says what it did
 Home list ← Supabase REST, read-only, with the web app's publishable key
 Spec sheets ← ProshopSpeccy's Supabase REST, read-only, with its publishable key
 ```
@@ -63,18 +85,9 @@ mode (`shops.open_access`), the same setting that lets its web app work
 without signing in. Turn that off and the glasses get "Couldn't reach the
 spec sheets".
 
-The app holds no secret of its own: the Jarvis password is typed on the phone
-and kept in the Even app's storage for this app. The Deepgram, Anthropic and
-Square keys stay in Supabase.
-
-## One-time setup in Supabase
-
-1. **Edge Functions → Secrets:** add `DEEPGRAM_API_KEY` (from
-   console.deepgram.com).
-2. **Edge Functions → alexa-work-order → Code:** paste the whole of
-   `supabase/functions/alexa-work-order/index.ts`, then **Deploy**. This
-   version lets the glasses call it, accepts audio, and adds orders. The shop
-   laptop keeps working as before.
+The app holds no secret of its own: the glasses code is typed on the phone and
+kept in the Even app's storage for this app. For shop work OpenClaw calls the
+`alexa-work-order` function in Supabase, whose password stays on the Mac.
 
 ## Run it
 

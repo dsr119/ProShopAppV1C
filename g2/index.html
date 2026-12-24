@@ -21,14 +21,25 @@
   <h1>Pro Shop on your G2</h1>
   <p>Settings live here; everything else happens on the glasses.</p>
   <form id="settings">
-    <label for="password">EDITH password</label>
-    <input id="password" type="password" autocomplete="off" placeholder="The ALEXA_SHARED_SECRET from Supabase" />
+    <label for="edithCode">Glasses code</label>
+    <input id="edithCode" type="password" autocomplete="off" placeholder="The same code as the Even app's custom agent" />
     <label for="place">House</label>
     <select id="place">
       <option>Valley</option>
       <option>South Side</option>
       <option value="Both">Both</option>
     </select>
+    <label for="sleepAfter">Blank the glasses after no touch for</label>
+    <select id="sleepAfter">
+      <option value="30">30 seconds</option>
+      <option value="60">1 minute</option>
+      <option value="120" selected>2 minutes</option>
+      <option value="300">5 minutes</option>
+      <option value="600">10 minutes</option>
+      <option value="0">Never</option>
+    </select>
+    <label for="edithUrl">EDITH Mac mini</label>
+    <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
     <button type="submit">Save</button>
     <div id="saved"></div>
   </form>
@@ -36,7 +47,10 @@
     <li>Swipe to move, press to open, double press to exit.</li>
     <li>Hold to talk to EDITH. Release, check what it heard, press to send. Or turn on hands-free in the menu and just say "Hey EDITH".</li>
     <li>Say "pull up the spec sheet for" a bowler's name. Press for fingers, span, thumb; on the span, swipe for Full, Cut to Cut, Cut to Outer.</li>
-    <li>Tap then hold for the menu: Talk to EDITH, Spec sheet, Start or stop hands-free, Refresh, Switch house.</li>
+    <li>To-do on the dashboard (or in the menu) shows your list, the same one as Punchlist. Press one for details, press again to tick it off. Tailscale needs to be on.</li>
+    <li>With this app open, "Hey Even, show my to-dos" (or the appointments, tickets, or someone's spec sheet) switches the glasses to it.</li>
+    <li>After the time above with no touch, the glasses go blank (the app keeps running). Any touch brings back where you were; that first touch does nothing else.</li>
+    <li>Tap then hold for the menu: Talk to EDITH, Spec sheet, To-do, Start or stop hands-free, Refresh, Switch house.</li>
   </ul>
   <script type="module" src="/src/main.ts"></script>
 </body>

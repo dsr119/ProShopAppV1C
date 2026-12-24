@@ -35,7 +35,7 @@ export interface Row {
 }
 
 const LIST_MAX = 20;          // firmware list limit
-const ITEM_MAX = 64;          // characters per list item
+const ITEM_MAX = 63;          // bytes per list item; one longer item and the glasses refuse the whole page
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -69,9 +69,22 @@ export function shortTime(t: string | null): string {
   return `${h % 12 || 12}${m[2] === "00" ? "" : `:${m[2]}`}${ap}`;
 }
 
-export function clip(s: string, max = ITEM_MAX): string {
+export function clip(s: string, max = 64): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+}
+
+// A list item. The limit counts bytes: "·", "—", "é" are 2 or 3 each, "…" is 3.
+export function fitItem(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  const bytes = (x: string) => new TextEncoder().encode(x).length;
+  if (bytes(one) <= ITEM_MAX) return one;
+  let cut = "";
+  for (const ch of one) {
+    if (bytes(cut + ch) > ITEM_MAX - 3) break;
+    cut += ch;
+  }
+  return `${cut}…`;
 }
 
 // "Both" or no location shows in either house, as on the day board.
@@ -124,7 +137,7 @@ const ticketFlag = (t: Ticket, today: string) =>
   t.priority === "urgent" ? "!! " : t.priority === "high" || (t.due_date && t.due_date <= today) ? "! " : "";
 
 // "Today", "Tmrw", "Mon", "Mon 11/16" for the short labels.
-function shortDay(day: string, today: string): string {
+export function shortDay(day: string, today: string): string {
   if (day === today) return "Today";
   if (day === addDays(today, 1)) return "Tmrw";
   const d = new Date(`${day}T12:00:00Z`);
@@ -132,17 +145,20 @@ function shortDay(day: string, today: string): string {
   return day <= addDays(today, 6) ? wd : `${wd} ${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 }
 
-const BOX = 27;   // characters across one half of the dashboard
+const BOX = 27;        // characters across one half of the dashboard
+const BOX_LINES = 5;   // lines that fit a dashboard box (27px each); a sixth shows a scroll bar
 
 // The dashboard's left box: today's bookings, then the next one after today.
 export function dashAppointments(appts: Appointment[], place: Place, today: string): string {
   const mine = upcoming(appts, place);
   const todays = mine.filter((a) => a.appt_date === today);
   const lines = [`APPOINTMENTS · ${todays.length || "none"} today`];
-  for (const a of todays.slice(0, 4)) lines.push(clip(`${shortTime(a.appt_time) || "—"} ${a.customer_name}`, BOX));
-  if (todays.length > 4) lines.push(`+${todays.length - 4} more today`);
+  const room = BOX_LINES - 1;
+  const shown = todays.length <= room ? todays : todays.slice(0, room - 1);
+  for (const a of shown) lines.push(clip(`${shortTime(a.appt_time) || "—"} ${a.customer_name}`, BOX));
+  if (todays.length > shown.length) lines.push(`+${todays.length - shown.length} more today`);
   const next = mine.find((a) => a.appt_date > today);
-  if (next && lines.length < 6) lines.push(clip(`Next: ${shortDay(next.appt_date, today)} ${shortTime(next.appt_time)} ${next.customer_name}`.replace(/\s+/g, " "), BOX));
+  if (next && lines.length < BOX_LINES) lines.push(clip(`Next: ${shortDay(next.appt_date, today)} ${shortTime(next.appt_time)} ${next.customer_name}`.replace(/\s+/g, " "), BOX));
   return lines.join("\n");
 }
 
@@ -151,8 +167,10 @@ export function dashTickets(tickets: Ticket[], place: Place, today: string): str
   const open = openTickets(tickets, place, today);
   const urgent = open.filter((t) => t.priority === "urgent").length;
   const lines = [`TICKETS · ${open.length} open${urgent ? ` · ${urgent} urgent` : ""}`];
-  for (const t of open.slice(0, 4)) lines.push(clip(`${ticketFlag(t, today)}${t.title}`, BOX));
-  if (open.length > 4) lines.push(`+${open.length - 4} more`);
+  const room = BOX_LINES - 1;
+  const shown = open.length <= room ? open : open.slice(0, room - 1);
+  for (const t of shown) lines.push(clip(`${ticketFlag(t, today)}${t.title}`, BOX));
+  if (open.length > shown.length) lines.push(`+${open.length - shown.length} more`);
   return lines.join("\n");
 }
 
@@ -161,7 +179,7 @@ export function appointmentRows(appts: Appointment[], place: Place, today: strin
   const mine = upcoming(appts, place);
   if (!mine.length) return [{ label: "Nothing booked" }];
   const rows = mine.map((a) => ({
-    label: clip(`${shortDay(a.appt_date, today)} ${shortTime(a.appt_time)} ${a.customer_name}: ${a.service}`.replace(/\s+/g, " ")),
+    label: fitItem(`${shortDay(a.appt_date, today)} ${shortTime(a.appt_time)} ${a.customer_name}: ${a.service}`.replace(/\s+/g, " ")),
     detail: apptDetail(a, today),
   }));
   return rows.length <= LIST_MAX ? rows : [...rows.slice(0, LIST_MAX - 1), { label: `…${rows.length - LIST_MAX + 1} more in the app` }];
@@ -171,7 +189,7 @@ export function appointmentRows(appts: Appointment[], place: Place, today: strin
 export function ticketRows(tickets: Ticket[], place: Place, today: string): Row[] {
   const open = openTickets(tickets, place, today);
   if (!open.length) return [{ label: "No open tickets" }];
-  const rows = open.map((t) => ({ label: clip(`${ticketFlag(t, today)}${t.title}`), detail: ticketDetail(t, today) }));
+  const rows = open.map((t) => ({ label: fitItem(`${ticketFlag(t, today)}${t.title}`), detail: ticketDetail(t, today) }));
   return rows.length <= LIST_MAX ? rows : [...rows.slice(0, LIST_MAX - 1), { label: `…${rows.length - LIST_MAX + 1} more in the app` }];
 }
 
