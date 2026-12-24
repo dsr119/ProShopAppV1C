@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appointmentRows, dashAppointments, dashTickets, ticketRows, shortTime, clip, sortTickets, dayLabel, toBase64, shopToday, type Appointment, type Ticket } from "../src/shop.ts";
+import { appointmentRows, dashAppointments, dashTickets, ticketRows, shortTime, clip, fitItem, sortTickets, dayLabel, toBase64, shopToday, type Appointment, type Ticket } from "../src/shop.ts";
 
 const appt = (o: Partial<Appointment>): Appointment => ({ id: "a", customer_name: "Joe Sutton", phone: "570-555-1234", service: "Drill",
   location: "Valley", appt_date: "2026-11-05", appt_time: "18:30:00", completed: false, notes: null, ...o });
@@ -25,8 +25,15 @@ test("the shop day is New York's, not the phone's", () => {
 });
 
 test("list items fit the firmware's 64 characters", () => {
-  assert.equal(clip("x".repeat(80)).length, 64);
-  assert.equal(clip("  a   b "), "a b");
+  assert.equal(clip("x".repeat(80), 64).length, 64);
+  assert.equal(fitItem("  a   b "), "a b");
+  // The glasses count bytes, and refuse the page over one item past 63.
+  const bytes = (x: string) => new TextEncoder().encode(x).length;
+  assert.equal(fitItem("x".repeat(63)), "x".repeat(63));
+  for (const long of ["x".repeat(64), "LATE · Dave Carroll — Plug and redrill, Storm Phaze, 15 lb, pick up Friday", "é·".repeat(40), "🎳".repeat(30)]) {
+    assert.ok(bytes(fitItem(long)) <= 63, long);
+    assert.ok(fitItem(long).endsWith("…"));
+  }
 });
 
 const APPTS = [

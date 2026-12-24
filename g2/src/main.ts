@@ -55,7 +55,7 @@ import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
 import { appLabel, creditsBox, hubApps, hubHead, weatherBox, type HubApp, type HubInfo } from "./hub";
 import { createWorkTickets, type WorkGesture } from "./work/app";
-import { appointmentRows, dashAppointments, dashTickets, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
+import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
@@ -212,7 +212,7 @@ function hubPage() {
     listObject: [{
       xPosition: 0, yPosition: 134, width: W, height: H - 134,
       containerID: 4, containerName: "apps", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };
@@ -288,7 +288,7 @@ function dashPage() {
     listObject: [{
       xPosition: 0, yPosition: 206, width: W, height: 82,
       containerID: 4, containerName: "nav", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };
@@ -305,7 +305,7 @@ function listPage(which: ListPage) {
     listObject: [{
       xPosition: 0, yPosition: 32, width: W, height: H - 32,
       containerID: 2, containerName: "list", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };
@@ -325,7 +325,7 @@ function todosPage() {
     listObject: [{
       xPosition: 0, yPosition: 32, width: W, height: H - 32,
       containerID: 2, containerName: "list", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };
@@ -493,7 +493,7 @@ function pickPage() {
     listObject: [{
       xPosition: 0, yPosition: 32, width: W, height: H - 32,
       containerID: 2, containerName: "list", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items, isItemSelectBorderEn: 1 },
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
     menuObject: menu(),
   };

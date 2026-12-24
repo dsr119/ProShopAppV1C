@@ -16,6 +16,7 @@
 import { AudioInputSource, type EvenAppBridge } from "@evenrealities/even_hub_sdk";
 import { checkOff, connectCheck, connectStart, loadMail, sendReply, transcribe } from "./api";
 import { isDemo } from "./demo";
+import { fitItem } from "../shop";
 import { buildTodo, clip, detailText, fitPage, openTodo, parseTicketEmail, rowLabel, toBase64, type Ticket } from "./tickets";
 
 const W = 576, H = 288;
@@ -90,7 +91,7 @@ export function createWorkTickets(host: WorkHost) {
       listObject: [{
         xPosition: 0, yPosition: 32, width: W, height: H - 32,
         containerID: 2, containerName: "list", isEventCapture: 1,
-        itemContainer: { itemCount: labels.length, itemName: labels, isItemSelectBorderEn: 1 },
+        itemContainer: { itemCount: labels.length, itemName: labels.map(fitItem), isItemSelectBorderEn: 1 },
       }],
       menuObject: menu(),
     };

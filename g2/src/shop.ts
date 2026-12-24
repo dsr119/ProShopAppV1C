@@ -35,7 +35,7 @@ export interface Row {
 }
 
 const LIST_MAX = 20;          // firmware list limit
-const ITEM_MAX = 64;          // characters per list item
+const ITEM_MAX = 63;          // bytes per list item; one longer item and the glasses refuse the whole page
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -69,9 +69,22 @@ export function shortTime(t: string | null): string {
   return `${h % 12 || 12}${m[2] === "00" ? "" : `:${m[2]}`}${ap}`;
 }
 
-export function clip(s: string, max = ITEM_MAX): string {
+export function clip(s: string, max = 64): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+}
+
+// A list item. The limit counts bytes: "·", "—", "é" are 2 or 3 each, "…" is 3.
+export function fitItem(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  const bytes = (x: string) => new TextEncoder().encode(x).length;
+  if (bytes(one) <= ITEM_MAX) return one;
+  let cut = "";
+  for (const ch of one) {
+    if (bytes(cut + ch) > ITEM_MAX - 3) break;
+    cut += ch;
+  }
+  return `${cut}…`;
 }
 
 // "Both" or no location shows in either house, as on the day board.
@@ -166,7 +179,7 @@ export function appointmentRows(appts: Appointment[], place: Place, today: strin
   const mine = upcoming(appts, place);
   if (!mine.length) return [{ label: "Nothing booked" }];
   const rows = mine.map((a) => ({
-    label: clip(`${shortDay(a.appt_date, today)} ${shortTime(a.appt_time)} ${a.customer_name}: ${a.service}`.replace(/\s+/g, " ")),
+    label: fitItem(`${shortDay(a.appt_date, today)} ${shortTime(a.appt_time)} ${a.customer_name}: ${a.service}`.replace(/\s+/g, " ")),
     detail: apptDetail(a, today),
   }));
   return rows.length <= LIST_MAX ? rows : [...rows.slice(0, LIST_MAX - 1), { label: `…${rows.length - LIST_MAX + 1} more in the app` }];
@@ -176,7 +189,7 @@ export function appointmentRows(appts: Appointment[], place: Place, today: strin
 export function ticketRows(tickets: Ticket[], place: Place, today: string): Row[] {
   const open = openTickets(tickets, place, today);
   if (!open.length) return [{ label: "No open tickets" }];
-  const rows = open.map((t) => ({ label: clip(`${ticketFlag(t, today)}${t.title}`), detail: ticketDetail(t, today) }));
+  const rows = open.map((t) => ({ label: fitItem(`${ticketFlag(t, today)}${t.title}`), detail: ticketDetail(t, today) }));
   return rows.length <= LIST_MAX ? rows : [...rows.slice(0, LIST_MAX - 1), { label: `…${rows.length - LIST_MAX + 1} more in the app` }];
 }
 
