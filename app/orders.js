@@ -12,10 +12,10 @@ const LOCATIONS = ["", "Valley", "South Side", "Both"];
 // order page on the Google Site sends 'website', app/order.js sends 'in_shop',
 // and everything from the workbook is 'import'.
 const SOURCES = {
-  website:     { label: "Website",      cls: "src-web" },
-  google_form: { label: "Google Form",  cls: "src-form" },
-  in_shop:     { label: "Manual entry", cls: "src-shop" },
-  import:      { label: "Imported",     cls: "src-import" },
+  website:     { label: "Website",      cls: "src-web", short: "Web" },
+  google_form: { label: "Google Form",  cls: "src-form", short: "Form" },
+  in_shop:     { label: "Manual entry", cls: "src-shop", short: "Shop" },
+  import:      { label: "Imported",     cls: "src-import", short: "Import" },
 };
 
 let ORDERS = [];          // everything currently loaded
@@ -252,7 +252,7 @@ function groupRow(label) {
   const tr = document.createElement("tr");
   tr.className = "grouprow";
   const td = document.createElement("td");
-  td.colSpan = 16;
+  td.colSpan = 17;
   td.textContent = label;
   tr.appendChild(td);
   return tr;
@@ -310,6 +310,7 @@ function orderRow(o) {
   td(tr, "Qty", "num").appendChild(editable(o, "quantity", "number"));
   td(tr, "Phone", "nowrap").appendChild(editable(o, "phone", "text"));
   td(tr, "Order loc").appendChild(editable(o, "order_location", "select", { options: LOCATIONS }));
+  td(tr, "From").appendChild(sourceBadge(o));
 
   td(tr, "Shop ordered", "nowrap").appendChild(editable(o, "shop_order_date", "date"));
   td(tr, "Supplier").appendChild(editable(o, "supplier", "text", { list: "suppliers" }));
@@ -361,6 +362,18 @@ function checkInButton(o) {
   btn.addEventListener("click", go);
   btn.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
   return btn;
+}
+
+// Where the order came in from (website, Google Form, in the shop). A fact
+// about what already happened, so it is not editable.
+function sourceBadge(o) {
+  const meta = SOURCES[o.source];
+  const el = document.createElement("span");
+  el.className = "badge src " + (meta ? meta.cls : "src-import");
+  // Short words keep the column narrow; the full name is in the tooltip.
+  el.textContent = meta ? meta.short : (o.source || "—");
+  el.title = "Order source: " + (meta ? meta.label : el.textContent);
+  return el;
 }
 
 function td(tr, label, cls) {

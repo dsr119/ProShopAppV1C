@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.5",
+    "date": "2026-12-24",
+    "notes": [
+      "Changed: the From column (website, form or in the shop) is back on the Orders page."
+    ]
+  },
+  {
     "version": "2.4",
     "date": "2026-11-17",
     "notes": [
