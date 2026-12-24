@@ -75,12 +75,24 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **To-do** (top of the dashboard list, or menu → To-do): Doug's to-do list,
-  the same one as Punchlist and "Hey Even, what's on my to-do list". Overdue
-  first, then today, coming up, no date; starred first in each; ones finished
-  today at the bottom. Press one for its details, press again to tick it off
-  (or put a finished one back). It comes from the EDITH Mac mini at home over
-  Tailscale (`edith-agent` bridge, `/app/todos`), so Tailscale has to be on.
+- **To-do** (top of the dashboard list, or menu → To-do) opens Doug's
+  **board**, the same one as Punchlist: a strip for the to-do list on top,
+  then **Backlog, To Do, Doing, Done** side by side, each with its count and
+  the first cards. Swipe to move the bright box, press to open it, double
+  press to go back.
+  - **A column** lists its cards (with tasks done, e.g. 1/2, and due date).
+    Press one to open it.
+  - **A card** shows its column, due date, tags and notes, then what you can
+    do: **▶ Move to** the next column (listed first), the other columns, and
+    its tasks (press one to tick it off, or put it back). A moved card lands
+    on top of its new column and the board shows where it went.
+  - **The strip** opens the plain to-do list: overdue first, then today,
+    coming up, no date; starred first; ones finished today at the bottom.
+    Press one for its details, press again to tick it off.
+  It comes from the EDITH Mac mini at home over Tailscale (`edith-agent`
+  bridge: `/app/board`, `/app/projects/move`, `/app/todos`), so Tailscale has
+  to be on. A Mac that's not updated yet says "update EDITH on the Mac" in
+  the columns; the to-do list strip still works.
 - **"Show me…"**: while this app is open, "Hey Even, show my to-dos" (or the
   appointments, tickets, dashboard, or "Austin Smith's spec sheet") switches
   the glasses there within a few seconds. Even doesn't let an agent open an

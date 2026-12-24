@@ -3,7 +3,8 @@
 // and does all the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBowlers, demoHub, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoAppointments, demoBoard, demoBowlers, demoHub, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
 import type { HubInfo } from "./hub";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
@@ -118,6 +119,23 @@ export async function loadTodos(e: Edith): Promise<Todo[]> {
 export async function setTodoDone(e: Edith, id: number, done: boolean): Promise<void> {
   if (isDemo()) return;
   await edith(e, "/app/todos/done", { id, done });
+}
+
+// Punchlist's board: projects by column, with their tasks.
+export async function loadBoard(e: Edith): Promise<Board> {
+  if (isDemo()) return demoBoard(new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
+  try {
+    const out = await edith<Board>(e, "/app/board");
+    return { projects: out.projects || [], tasks: out.tasks || [] };
+  } catch (err) {
+    // A Mac that hasn't picked up the board yet answers "No such app endpoint".
+    throw /No such app endpoint/.test((err as Error).message) ? new Error("update EDITH on the Mac") : err;
+  }
+}
+
+export async function moveCard(e: Edith, id: number, status: Status): Promise<void> {
+  if (isDemo()) return;
+  await edith(e, "/app/projects/move", { id, status });
 }
 
 export async function screenWish(e: Edith): Promise<ScreenWish> {
