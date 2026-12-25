@@ -624,7 +624,7 @@ function specHead(): string {
 function specHint(): string {
   const parts = specParts(app.spec!.snapshot);
   const last = app.specPart % parts.length === parts.length - 1;
-  return `Tap: ${last ? "change a number" : parts[app.specPart % parts.length + 1]} ▶ · Double: back`;
+  return `Tap: ${last ? "change" : parts[app.specPart % parts.length + 1]} ▶ · Double: back`;
 }
 
 // The part on screen, laid out like the paper sheet. A line of text is about
@@ -709,7 +709,7 @@ function specWheelPage() {
     containerTotalNum: 4,
     textObject: [
       plain(1, "head", 0, 0, W, 30, `CHANGE · ${app.spec!.name} · ${f.label}`, { textColor: 3, paddingLength: 1 }),
-      plain(2, "was", 40, 34, 496, 34, `Was  ${currentLabel(f, app.spec!.snapshot)}`),
+      plain(2, "was", 40, 32, 496, 38, `Was  ${currentLabel(f, app.spec!.snapshot)}`),
       box(3, "wheel", 120, 72, 336, 162, wheelText(app.wheel, app.wheelAt), { paddingLength: 6 }),
       plain(4, "hint", 0, 252, W, 36, "Swipe: turn · Tap: review · Double: back", { textColor: 2, isEventCapture: 1 }),
     ],
