@@ -108,6 +108,7 @@ const app = {
   hubApps: [] as HubApp[],
   hubSel: 0,                // the circle with the bright ring
   tilesShown: ["", "", "", ""] as string[],   // what each icon image last showed, so only changes are sent
+  hubTexts: ["", ""] as string[],             // what the time box and status box last showed
   battery: null as number | null,
   where: null as { lat: number; lon: number } | null,
   detail: "",
@@ -154,6 +155,9 @@ const app = {
   cards: [] as Card[],           // the column on screen
   card: null as Card | null,     // the card open on the "card" page
   actions: [] as CardAction[],
+  boardShown: [] as string[],
+  layoutShown: "",
+  dashTexts: [] as string[],     // the dashboard's boxes as last sent               // the page last rebuilt, so a refresh that changes nothing sends nothing    // what each board box last showed, so a swipe sends only changes
   // texts, from the Mac's copy of Messages
   chats: null as Chat[] | null,
   chatsError: "",
@@ -241,13 +245,14 @@ const hubStatus = () => statusBox(app.hub, app.battery, app.hubError, hasEdith()
 function hubPage() {
   app.hubApps = currentApps();
   app.tilesShown = ["", "", "", ""];   // a rebuilt page starts with empty images
+  app.hubTexts = [hubTime(), hubStatus()];
   const box = (id: number, name: string, x: number, content: string, capture: number) => ({
     xPosition: x, yPosition: 0, width: 284, height: 96, containerID: id, containerName: name, content,
     isEventCapture: capture, borderWidth: 1, borderColor: 8, borderRadius: 8, paddingLength: 6,
   });
   return {
     containerTotalNum: 6,
-    textObject: [box(1, "htime", 0, hubTime(), 1), box(2, "hstatus", 292, hubStatus(), 0)],
+    textObject: [box(1, "htime", 0, app.hubTexts[0], 1), box(2, "hstatus", 292, app.hubTexts[1], 0)],
     imageObject: [0, 1, 2, 3].map((i) => ({
       xPosition: (i % 2) * TILE_W, yPosition: 100 + Math.floor(i / 2) * (TILE_H + 4), width: TILE_W, height: TILE_H,
       containerID: 10 + i, containerName: `tile${i}`,
@@ -256,17 +261,26 @@ function hubPage() {
   };
 }
 
-// The icon images: only the ones whose look changed are sent, one at a time.
+// The icon images: only the ones whose look changed are sent, one at a time
+// (each picture is a trip over Bluetooth, the slowest thing on the hub). The
+// one with the ring goes first, so a swipe shows up before the old ring fades.
+// Swipes that come in while a picture is on its way are folded into the next
+// pass, which always draws the newest ring.
 let tileQueue: Promise<unknown> = Promise.resolve();
+let tilesWaiting = false;
 function sendTiles() {
+  if (tilesWaiting) return tileQueue;
+  tilesWaiting = true;
   tileQueue = tileQueue.then(async () => {
-    for (let i = 0; i < 4; i++) {
+    tilesWaiting = false;
+    const first = Math.floor(app.hubSel / 2);
+    for (const i of [first, ...[0, 1, 2, 3].filter((x) => x !== first)]) {
       if (!app.bridge || app.page !== "hub" || app.asleep) return;
       const pair = [app.hubApps[i * 2], app.hubApps[i * 2 + 1]] as [HubApp, HubApp];
       const sel = Math.floor(app.hubSel / 2) === i ? app.hubSel % 2 : -1;
       const key = JSON.stringify([pair.map((a) => [a.id, a.badge, a.label]), sel]);
       if (app.tilesShown[i] === key) continue;
-      const r = await app.bridge.updateImageRawData({ containerID: 10 + i, containerName: `tile${i}`, imageData: tileBytes(pair, sel) } as never);
+      const r = await app.bridge.updateImageRawData({ containerID: 10 + i, containerName: `tile${i}`, imageData: tileBytes(pair, sel, key) } as never);
       if (String(r) !== "success") console.warn(`Hub icon ${i}:`, r);
       else app.tilesShown[i] = key;
     }
@@ -274,15 +288,16 @@ function sendTiles() {
   return tileQueue;
 }
 
-// In place: the two boxes and whichever icons changed.
+// In place: only the boxes and icons whose words or look changed.
 async function redrawHub() {
   if (!app.bridge || app.page !== "hub" || app.asleep) return;
   app.hubApps = currentApps();
-  const up = (id: number, name: string, content: string) =>
-    app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
-  await up(1, "htime", hubTime());
-  await up(2, "hstatus", hubStatus());
-  await sendTiles();
+  const up = (i: number, id: number, name: string, content: string) => {
+    if (app.hubTexts[i] === content) return;
+    app.hubTexts[i] = content;
+    return app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
+  };
+  await Promise.all([up(0, 1, "htime", hubTime()), up(1, 2, "hstatus", hubStatus()), sendTiles()]);
 }
 
 async function loadHubData() {
@@ -395,21 +410,51 @@ function todosPage() {
 // side. The bright box is what a press opens; swipes move it. The title line
 // takes the touches (a swipe on text with nothing to scroll comes in as up
 // or down).
-function boardPage() {
+// The board's six boxes: what each says and how bright it is. A swipe only
+// changes words and brightness, so it's sent in place instead of rebuilding
+// the page (a rebuild redraws every box and flickers). The bright box has a
+// ▶ and full-brightness words; borders stay the same on every box.
+function boardTexts() {
   const note = !hasEdith() ? "Set the glasses code on your phone" : app.boardError ? `Couldn't load: ${app.boardError}` : "";
-  const lit = (on: boolean) => on ? { borderWidth: 2, borderColor: 15, textColor: 4 } : { borderWidth: 1, borderColor: 5, textColor: 2 };
+  const on = (f: number) => app.focus === f;
+  return [
+    { id: 1, name: "bhead", content: boardHead(app.focus, app.said), textColor: 3 },
+    { id: 2, name: "strip", content: `${on(0) ? "▶ " : ""}${stripBox(app.todos, note || app.todoError)}`, textColor: on(0) ? 4 : 2 },
+    ...[1, 2, 3, 4].map((f) => ({ id: 10 + f, name: `col${f}`,
+      content: `${on(f) ? "▶ " : ""}${columnBox(app.board, f as Focus, note)}`, textColor: on(f) ? 4 : 2 })),
+  ];
+}
+
+function boardPage() {
+  const t = boardTexts();
+  app.boardShown = t.map((x) => `${x.textColor}|${x.content}`);
+  const frame = { borderWidth: 1, borderColor: 10 };
   const colW = 141, gap = 4, top = 80;
-  const cols = [1, 2, 3, 4].map((f) => box(10 + f, `col${f}`, (f - 1) * (colW + gap), top, colW, H - top,
-    `${app.focus === f ? "▶ " : ""}${columnBox(app.board, f as Focus, note)}`, { ...lit(app.focus === f), paddingLength: 5 }));
   return {
     containerTotalNum: 6,
     textObject: [
-      text(1, "bhead", 0, 30, boardHead(app.focus, app.said), 1, { textColor: 3 }),
-      box(2, "strip", 0, 32, W, 44, `${app.focus === 0 ? "▶ " : ""}${stripBox(app.todos, note || app.todoError)}`, lit(app.focus === 0)),
-      ...cols,
+      // The header takes the swipes. It must fit without scrolling, or the
+      // first swipe after a change of direction only scrolls it and is lost.
+      text(1, "bhead", 0, 30, t[0].content, 1, { textColor: t[0].textColor, paddingLength: 1 }),
+      box(2, "strip", 0, 32, W, 44, t[1].content, { ...frame, textColor: t[1].textColor }),
+      ...[1, 2, 3, 4].map((f) => box(10 + f, `col${f}`, (f - 1) * (colW + gap), top, colW, H - top,
+        t[1 + f].content, { ...frame, textColor: t[1 + f].textColor, paddingLength: 5 })),
     ],
     menuObject: menu(),
   };
+}
+
+// In place: only the boxes whose words or brightness changed.
+async function redrawBoard() {
+  if (!app.bridge || app.page !== "board" || app.asleep) return;
+  const t = boardTexts();
+  const jobs = t.map((x, i) => {
+    const key = `${x.textColor}|${x.content}`;
+    if (app.boardShown[i] === key) return;
+    app.boardShown[i] = key;
+    return app.bridge!.textContainerUpgrade({ containerID: x.id, containerName: x.name, content: x.content, textColor: x.textColor } as never);
+  });
+  await Promise.all(jobs);
 }
 
 function columnPage() {
@@ -571,7 +616,7 @@ function specHint(): string {
 function specPage() {
   const s = app.spec!.snapshot;
   const part = currentPart();
-  const head = plain(1, "head", 0, 0, W, 30, specHead(), { textColor: 3 });
+  const head = plain(1, "head", 0, 0, W, 30, specHead(), { textColor: 3, paddingLength: 1 });
   let boxes: object[];
   if (part === "fingers") {
     // Reverse / lateral / forward columns outside, the holes inside, the
@@ -630,12 +675,29 @@ async function show(page: Page) {
   // own screens come back to its list).
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
   app.page = page;
+  app.layoutShown = "";
+  app.dashTexts = [];
   if (page === "work") return work.redraw();
   if (page === "hub") {
     await app.bridge.rebuildPageContainer(hubPage() as never);
     return sendTiles();
   }
-  await app.bridge.rebuildPageContainer((page === "voice" ? voicePage() : pageLayout(page)) as never);
+  const layout = page === "voice" ? voicePage() : pageLayout(page);
+  app.layoutShown = JSON.stringify(layout);
+  await app.bridge.rebuildPageContainer(layout as never);
+}
+
+// For the background refreshes: the board updates in place, and a list page is
+// only rebuilt when what it shows changed, so the minute refresh doesn't make
+// the screen flicker or throw the highlight back to the top of a list.
+async function refresh(page: Page) {
+  if (!app.bridge || app.asleep || app.page !== page) return;
+  if (page === "board") return redrawBoard();
+  const layout = pageLayout(page);
+  const json = JSON.stringify(layout);
+  if (json === app.layoutShown) return;
+  app.layoutShown = json;
+  await app.bridge.rebuildPageContainer(layout as never);
 }
 
 // Voice page updates in place: no flicker while the conversation moves on.
@@ -649,11 +711,13 @@ async function refreshVoice() {
 async function refreshDash() {
   if (!app.bridge || app.page !== "dash" || app.asleep) return;
   const today = shopToday();
-  const up = (id: number, name: string, content: string) =>
-    app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
-  await up(1, "head", headLine());
-  await up(2, "appts", dashAppointments(app.appts, app.place, today));
-  await up(3, "tickets", dashTickets(app.tickets, app.place, today));
+  const up = (id: number, name: string, content: string) => {
+    if (app.dashTexts[id] === content) return;
+    app.dashTexts[id] = content;
+    return app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
+  };
+  await Promise.all([up(1, "head", headLine()), up(2, "appts", dashAppointments(app.appts, app.place, today)),
+    up(3, "tickets", dashTickets(app.tickets, app.place, today))]);
 }
 
 // ---------------------------------------------------------------------------
@@ -673,7 +737,7 @@ async function loadData(redraw = true) {
   if (!redraw || app.asleep) return;   // a blank screen stays blank; the data is ready for waking
   if (app.page === "hub") await redrawHub();
   else if (app.page === "dash") await redrawDash();
-  else if (app.page === "appts" || app.page === "tickets" || app.page === "todos" || app.page === "board") await show(app.page);
+  else if (app.page === "appts" || app.page === "tickets" || app.page === "todos" || app.page === "board") await refresh(app.page);
 }
 
 // To-dos and the board come from the Mac at home; if it's off, the shop screens still work.
@@ -690,7 +754,7 @@ async function loadTodoData(redraw = true) {
     }),
   ]);
   if (redraw && app.asleep) return;
-  if (redraw && (app.page === "todos" || app.page === "board")) await show(app.page);
+  if (redraw && (app.page === "todos" || app.page === "board")) await refresh(app.page);
   if (redraw && app.page === "dash") await redrawDash();
   if (redraw && app.page === "hub") await redrawHub();
 }
@@ -708,7 +772,7 @@ async function openTodos() {
   await show("board");
   const had = !!app.board;
   await loadTodoData();
-  if (!had && app.board && app.page === "board") { app.focus = firstFocus(app.board); await show("board"); }
+  if (!had && app.board && app.page === "board") { app.focus = firstFocus(app.board); await redrawBoard(); }
 }
 
 // A card pressed on the card page: move it, or tick one of its tasks off.
@@ -819,7 +883,7 @@ async function loadChatsData(redraw = true) {
     app.chatsError = (err as Error).message;
     console.warn("Texts:", app.chatsError);
   }
-  if (redraw && !app.asleep && app.page === "texts") await show("texts");
+  if (redraw && !app.asleep && app.page === "texts") await refresh("texts");
 }
 
 async function openTexts() {
@@ -1361,7 +1425,7 @@ async function onEvent(ev: EvenHubEvent) {
       if (f === app.focus && !app.said) return;
       app.focus = f;
       app.said = "";
-      return show("board");
+      return redrawBoard();
     }
     if (app.page === "hub") {
       app.hubSel = moveSel(app.hubSel, g);
@@ -1582,13 +1646,15 @@ async function main() {
   });
 
   await bridge.createStartUpPageContainer(hubPage() as never);
-  await sendTiles();
-  armSleep();
+  // Touches work straight away; the icons arrive while the data loads.
   bridge.onEvenHubEvent((ev) => { onEvent(ev).catch((err) => console.error(err)); });
+  armSleep();
+  sendTiles();
   // The glasses mic can only open once the startup page exists.
   if (app.handsFree) await bridge.audioControl(true, AudioInputSource.Glasses);
-  await loadWhere();
-  await Promise.all([loadData(), loadHubData(), work.load(false)]);
+  // The shop, the board and the mailbox don't wait for the phone's location;
+  // only the weather does.
+  await Promise.all([loadData(), loadWhere().then(loadHubData), work.load(false)]);
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
   setInterval(() => { loadHubData(); }, HUB_EVERY_MS);
