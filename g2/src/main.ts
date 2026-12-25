@@ -12,6 +12,16 @@
 //             conversation. Pick a reply (or hold and say one) and the exact
 //             words show with who they go to: press to send, double to drop.
 //             Nothing goes out without that press.
+//   Alerts    one list of what needs Doug (alerts.ts): new texts, texts he
+//             hasn't answered (shop customers after an hour, others after
+//             four), urgent email, the next appointment, to-dos due today or
+//             late. Press one to go to it; a text opens ready to reply.
+//   Email     the last two days of email the Mac sorted, urgent first; press
+//             for the summary. Read-only.
+//   Pop-up    a text that comes in while EDITH is open pops up over the
+//             bottom of the screen for 15 seconds (not while recording,
+//             sending or changing a number): press to read and reply, double
+//             press for later. Phone setting, on by default.
 //
 // Pro Shop:
 //   Dashboard the time, today's appointments, open tickets. Below them:
@@ -62,10 +72,12 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { sendMirror, ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
+import { sendMirror, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
+import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, noticeText, readSeen, shopNowTime,
+  trimSeen, type Alert, type MailInfo } from "./alerts";
 import { PhraseCatcher, wakeSplit } from "./listen";
 import { hubGrid, moveSel, statusBox, timeBox, type HubApp, type HubInfo } from "./hub";
 import { TILE_H, TILE_W, tileBytes } from "./icons";
@@ -97,12 +109,15 @@ const SLEEP_DEFAULT = 120;
 const HUB_EVERY_MS = 5 * 60000;       // credits and weather (the Mac caches them for 15 minutes)
 const WORK_EVERY_MS = 5 * 60000;      // the work mailbox, for the count on the hub
 const WHERE_EVERY_MS = 30 * 60000;    // the phone's location, for the weather
+const TEXTS_EVERY_MS = 30000;         // new texts, for the pop-up and Alerts
+const MAIL_EVERY_MS = 5 * 60000;      // the Mac checks email every 5 minutes too
+const NOTICE_MS = 15000;              // how long a new-text pop-up stays up
 
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
 type Page = "hub" | "work" | "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo"
   | "specedit" | "specwheel" | "specreview"
-  | "board" | "column" | "card" | "texts" | "chat" | "textsend";
+  | "board" | "column" | "card" | "texts" | "chat" | "textsend" | "alerts" | "mail" | "notice";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
 
@@ -189,6 +204,19 @@ const app = {
   draft: { token: "", name: "", text: "" },
   sendNote: "",
   lastWish: "",                  // the last "show me…" already acted on
+  chatFrom: "texts" as Page,     // where a conversation goes back to: Texts, Alerts or the page under a pop-up
+  // alerts and the new-text pop-up
+  seen: noSeen(),                // texts opened, and ones Doug said need no reply (kept on the phone)
+  textsSince: "",                // the newest text at the last look; newer ones pop up
+  notice: null as Chat | null,   // the text in the pop-up
+  noticeTimer: 0 as ReturnType<typeof setTimeout> | 0,
+  noticeWoke: false,             // the pop-up lit a sleeping screen: it goes back to sleep after
+  alerts: [] as Alert[],
+  mail: null as MailInfo | null,
+  mailError: "",
+  todoFrom: "todos" as Page,     // where an open to-do goes back to: the list, or Alerts
+  popups: true,                  // phone setting: new texts pop up while EDITH is open
+  launchedFrom: "",              // "glassesMenu" when opened from the glasses' own menu
   // sleep: a blank page after a while with no touch
   sleepAfter: SLEEP_DEFAULT,     // seconds, 0 = never
   asleep: false,
@@ -254,7 +282,15 @@ function currentApps(): HubApp[] {
   const todosOpen = app.todos ? app.todos.filter((t) => !t.done).length : app.hub?.todosOpen ?? null;
   const w = work.summary();
   return hubGrid({ shop, shopToday: shopToday_, work: w, workMine: Number(/^(\d+) mine/.exec(w)?.[1] ?? 0) || null,
-    todosOpen, hasEdith: hasEdith(), textsUnread: unreadChats(app.chats) });
+    todosOpen, hasEdith: hasEdith(), textsUnread: unreadChats(app.chats), alerts: hasEdith() || isDemo() ? currentAlerts().length : null,
+    alertTop: app.alerts[0]?.label.replace(/^● /, ""), mailNew: app.mail ? app.mail.items.filter((m) => m.urgent).length : null,
+    mailAccounts: app.mail ? app.mail.accounts : null });
+}
+
+function currentAlerts(): Alert[] {
+  app.alerts = buildAlerts({ chats: app.chats, seen: app.seen, todos: app.todos, appts: app.appts, place: app.place, mail: app.mail,
+    now: new Date(), today: shopToday(), nowTime: shopNowTime() });
+  return app.alerts;
 }
 
 const hubTime = () => timeBox(clock(), longDate(shopToday()), app.hubApps[app.hubSel]);
@@ -347,8 +383,8 @@ async function loadWhere() {
 }
 
 async function openApp(id: HubApp["id"]) {
-  const a = app.hubApps.find((x) => x.id === id);
-  if (a?.soon) { app.detail = `${a.name}\n\nNot built yet. Tell Claude what you want it to show.`; return show("detail"); }
+  if (id === "alerts") return openAlerts();
+  if (id === "email") return openMail();
   if (id === "shop") return show("dash");
   if (id === "work") return openWork();
   if (id === "todo") return openTodos();
@@ -575,14 +611,16 @@ function pageLayout(page: Page): Layout | null {
     case "texts": return textsPage();
     case "chat": return app.convo ? chatPage() : textsPage();
     case "textsend": return textSendPage();
+    case "alerts": return alertsPage();
+    case "mail": return mailPage();
     default: return null;
   }
 }
 
-function voicePage(): Layout {
+function voicePage(content = voiceText()): Layout {
   const under = pageLayout(app.back);
   const pop = { xPosition: POP.x, yPosition: POP.y, width: POP.w, height: POP.h, containerID: POP.id, containerName: POP.name,
-    content: voiceText(), isEventCapture: 1, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 8 };
+    content, isEventCapture: 1, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 8 };
   if (!under) return { containerTotalNum: 1, textObject: [pop], menuObject: menu() };
   let z = 0;
   // Underneath: no touches, and text dimmed so the pop-up stands out.
@@ -852,7 +890,9 @@ async function show(page: Page) {
   if (page === "hub" || page === "dash") app.root = page;
   // Details and EDITH go back to wherever they were opened from (Work Tickets'
   // own screens come back to its list).
-  if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
+  const over = (p: Page) => p === "voice" || p === "detail" || p === "notice";
+  if (over(page) && !over(app.page)) app.back = app.page;
+  if (page !== "notice") clearNotice();
   app.page = page;
   app.layoutShown = "";
   app.dashTexts = [];
@@ -861,7 +901,7 @@ async function show(page: Page) {
     await app.bridge.rebuildPageContainer(hubPage() as never);
     return sendTiles();
   }
-  const layout = page === "voice" ? voicePage() : pageLayout(page);
+  const layout = page === "voice" ? voicePage() : page === "notice" && app.notice ? voicePage(noticeText(app.notice)) : pageLayout(page);
   app.layoutShown = JSON.stringify(layout);
   await app.bridge.rebuildPageContainer(layout as never);
 }
@@ -907,7 +947,7 @@ async function loadData(redraw = true) {
   const today = shopToday();
   try {
     [app.appts, app.tickets] = await Promise.all([loadAppointments(today, 14), loadTickets()]);
-    app.updated = `Updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    app.updated = `Updated ${clock()}`;
   } catch (err) {
     app.updated = `Couldn't load: ${(err as Error).message}`;
     console.warn(app.updated);
@@ -916,7 +956,7 @@ async function loadData(redraw = true) {
   if (!redraw || app.asleep) return;   // a blank screen stays blank; the data is ready for waking
   if (app.page === "hub") await redrawHub();
   else if (app.page === "dash") await redrawDash();
-  else if (app.page === "appts" || app.page === "tickets" || app.page === "todos" || app.page === "board") await refresh(app.page);
+  else if (app.page === "appts" || app.page === "tickets" || app.page === "todos" || app.page === "board" || app.page === "alerts") await refresh(app.page);
 }
 
 // To-dos and the board come from the Mac at home; if it's off, the shop screens still work.
@@ -986,7 +1026,7 @@ async function cardAction(a: CardAction | undefined) {
 // Press on an open to-do: tick it off (or, for one done today, put it back).
 async function toggleTodo() {
   const t = app.todo;
-  if (!t) return show("todos");
+  if (!t) return show(app.todoFrom);
   try {
     await setTodoDone(edith(), t.id, !t.done);
     if (isDemo() && app.todos) app.todos = app.todos.map((x) => (x.id === t.id ? { ...x, done: !t.done } : x));
@@ -997,7 +1037,7 @@ async function toggleTodo() {
     return show("todo");
   }
   app.todo = null;
-  return show("todos");
+  return show(app.todoFrom);
 }
 
 
@@ -1054,13 +1094,14 @@ async function refreshSend(step?: SendStep) {
 async function loadChatsData(redraw = true) {
   if (!hasEdith()) { app.chats = null; return; }
   try {
-    app.chats = await loadChats(edith());
+    app.chats = applySeen(await loadChats(edith()), app.seen);
     app.chatsError = "";
+    if (!app.textsSince) app.textsSince = newestAt(app.chats);
   } catch (err) {
     app.chatsError = (err as Error).message;
     console.warn("Texts:", app.chatsError);
   }
-  if (redraw && !app.asleep && app.page === "texts") await refresh("texts");
+  if (redraw && !app.asleep && (app.page === "texts" || app.page === "alerts")) await refresh(app.page);
 }
 
 async function openTexts() {
@@ -1068,8 +1109,10 @@ async function openTexts() {
   await loadChatsData();
 }
 
-async function openChat(c: Chat) {
+async function openChat(c: Chat, from: Page = app.page === "chat" || app.page === "textsend" ? app.chatFrom : app.page) {
   const gen = ++app.convoGen;
+  app.chatFrom = from === "notice" ? app.back : from;
+  markSeen(c, c.last.at).catch((err) => console.warn("Seen:", err));
   app.convo = { id: c.id, name: c.name, group: c.group, canReply: c.canReply, texts: [c.last] };
   app.replies = c.canReply ? null : [];
   app.repliesError = "";
@@ -1184,6 +1227,155 @@ async function onChatAction(a: ReplyAction | undefined) {
   if (a.say) return startDictation(false);
   if (a.more) { app.replies = null; await show("chat"); return ideas(); }
   if (a.all) { app.detail = convoAll(app.convo); return show("detail"); }
+  if (a.settle) return settle(app.convo);
+}
+
+// ---------------------------------------------------------------------------
+// Alerts, Email and the new-text pop-up
+// ---------------------------------------------------------------------------
+
+function listOf(title: string, rows: string[]) {
+  return {
+    containerTotalNum: 2,
+    textObject: [text(1, "title", 0, 32, title, 0, { textColor: 3 })],
+    listObject: [{
+      xPosition: 0, yPosition: 32, width: W, height: H - 32,
+      containerID: 2, containerName: "list", isEventCapture: 1,
+      itemContainer: { itemCount: rows.length, itemName: rows.map(fitItem), isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+function alertsPage() {
+  const list = currentAlerts();
+  const rows = list.length ? list.map((a) => a.label)
+    : [!hasEdith() ? "Set the glasses code on your phone" : app.chatsError ? `Couldn't load texts: ${app.chatsError}` : "All clear. Nothing needs you right now."];
+  return listOf(alertsTitle(list), rows);
+}
+
+function mailPage() {
+  const m = app.mail;
+  const rows = !hasEdith() ? ["Set the glasses code on your phone"]
+    : !m ? [app.mailError ? `Couldn't load: ${app.mailError}` : "Loading…"]
+    : !m.accounts ? ["No email account on the Mac yet", "Ask Claude to add your Gmail"]
+    : m.items.length ? m.items.map(mailLabel) : ["Nothing worth a look in 2 days"];
+  const urgent = m ? m.items.filter((i) => i.urgent).length : 0;
+  return listOf(`EMAIL${urgent ? ` · ${urgent} urgent` : ""} · read-only · double: back`, rows);
+}
+
+async function openAlerts() {
+  await show("alerts");
+  await Promise.all([loadChatsData(false), loadMailData(false)]);
+  await refresh("alerts");
+}
+
+async function openMail() {
+  await show("mail");
+  await loadMailData();
+}
+
+async function loadMailData(redraw = true) {
+  if (!hasEdith()) { app.mail = null; return; }
+  try {
+    app.mail = await loadMail(edith());
+    app.mailError = "";
+  } catch (err) {
+    app.mailError = (err as Error).message;
+    console.warn("Email:", app.mailError);
+  }
+  if (redraw && !app.asleep && (app.page === "mail" || app.page === "alerts")) await refresh(app.page);
+  if (redraw && app.page === "hub") await redrawHub();
+}
+
+/** A press on an alert: straight to the thing itself. */
+async function openAlert(a: Alert) {
+  if (a.chatId) {
+    const c = app.chats?.find((x) => x.id === a.chatId);
+    return c ? openChat(c, "alerts") : openAlerts();
+  }
+  if (a.mail) { app.detail = mailDetail(a.mail); return show("detail"); }
+  if (a.detail) { app.detail = a.detail; return show("detail"); }
+  if (a.todo) {
+    const rows = todoRows(app.todos || [], shopToday());
+    app.todoRows = rows;
+    app.todo = a.todo;
+    app.todoFrom = "alerts";
+    return show("todo");
+  }
+}
+
+async function saveSeen() {
+  app.seen = trimSeen(app.seen);
+  await app.bridge?.setLocalStorage("seen", JSON.stringify(app.seen));
+}
+
+/** Opened on the glasses: it stops counting as new (Messages on the Mac still says unread). */
+async function markSeen(c: { id: string }, at: string) {
+  if ((app.seen.texts[c.id] || "") >= at) return;
+  app.seen.texts[c.id] = at;
+  if (app.chats) app.chats = applySeen(app.chats, app.seen);
+  await saveSeen();
+}
+
+/** "No reply needed": the waiting text leaves Alerts until they write again. */
+async function settle(c: Conversation) {
+  const last = c.texts.at(-1);
+  const chat = app.chats?.find((x) => x.id === c.id);
+  app.seen.settled[c.id] = chat?.waitingSince || last?.at || new Date().toISOString();
+  await saveSeen();
+  app.convoGen++;
+  app.convo = null;
+  await show(app.chatFrom === "alerts" ? "alerts" : "texts");
+}
+
+function clearNotice() {
+  if (app.noticeTimer) clearTimeout(app.noticeTimer);
+  app.noticeTimer = 0;
+}
+
+// Not over a recording, a send, a number being changed, or EDITH answering.
+const NO_POPUP: Page[] = ["voice", "textsend", "specedit", "specwheel", "specreview", "notice"];
+const canPopUp = () => app.popups && !busyNow() && !NO_POPUP.includes(app.page) && !(app.page === "work" && work.busy());
+
+/** A new text came in while EDITH is open: it pops up over whatever is on screen. */
+async function showNotice(c: Chat) {
+  if (app.page === "chat" && app.convo?.id === c.id) {   // already reading that conversation: just bring it up to date
+    const cv = await loadChat(edith(), c.id).catch(() => null);
+    if (cv && app.page === "chat" && app.convo?.id === c.id) { app.convo = cv; await markSeen(c, c.last.at); await show("chat"); }
+    return;
+  }
+  app.notice = c;
+  app.noticeWoke = app.asleep;
+  await show("notice");
+  armSleep();
+  app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_MS);
+}
+
+async function dismissNotice() {
+  clearNotice();
+  if (app.page !== "notice") return;
+  app.notice = null;
+  const woke = app.noticeWoke;
+  app.noticeWoke = false;
+  if (woke) { app.page = app.back; return goToSleep(); }
+  return show(app.back);
+}
+
+// Every 30 seconds: anything new? Also keeps Alerts and the hub's badges fresh.
+async function pollTexts() {
+  if (!hasEdith()) return;
+  const before = app.textsSince;
+  await loadChatsData(false);
+  if (!app.chats) return;
+  app.textsSince = newestAt(app.chats) || before;
+  if (before && canPopUp()) {
+    const fresh = newArrivals(app.chats, before, app.seen)[0];
+    if (fresh) return showNotice(fresh);
+  }
+  if (app.asleep) return;
+  if (app.page === "hub") await redrawHub();
+  else if (app.page === "texts" || app.page === "alerts") await refresh(app.page);
 }
 
 // ---------------------------------------------------------------------------
@@ -1208,6 +1400,7 @@ async function goToSleep() {
   if (busyNow()) return armSleep();
   clearHomeTimer();
   // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
+  if (app.page === "notice") { clearNotice(); app.notice = null; app.page = app.back; }
   if (app.page === "voice" || app.page === "detail" || app.page === "todo" || app.page === "card" || app.page === "textsend") {
     app.page = app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.page === "textsend" ? "chat" : app.root;
   }
@@ -1665,12 +1858,12 @@ async function onEvent(ev: EvenHubEvent) {
   if (app.page === "todos") {
     if (g === "double") return show("board");
     const row = app.todoRows[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
-    if (g === "press" && row?.todo) { app.todo = row.todo; return show("todo"); }
+    if (g === "press" && row?.todo) { app.todo = row.todo; app.todoFrom = "todos"; return show("todo"); }
     if (g === "press" && !app.todos && hasEdith()) return loadTodoData();   // "Couldn't load": press to retry
     return;
   }
   if (app.page === "todo") {
-    if (g === "double") return show("todos");
+    if (g === "double") return show(app.todoFrom);
     if (g === "press") return toggleTodo();
     return;
   }
@@ -1683,7 +1876,12 @@ async function onEvent(ev: EvenHubEvent) {
     return;
   }
   if (app.page === "chat") {
-    if (g === "double") { app.convoGen++; app.convo = null; await show("texts"); return loadChatsData(); }
+    if (g === "double") {
+      app.convoGen++; app.convo = null;
+      const to = app.chatFrom;
+      await show(to);
+      return to === "texts" || to === "alerts" ? loadChatsData() : undefined;
+    }
     if (g === "press") return onChatAction(app.replyActs[ev.listEvent?.currentSelectItemIndex ?? 0]);
     return;
   }
@@ -1694,6 +1892,26 @@ async function onEvent(ev: EvenHubEvent) {
       return;
     }
     if (app.sendStep === "error" || app.sendStep === "sent") return g === "press" || g === "double" ? show("chat") : undefined;
+    return;
+  }
+  if (app.page === "notice") {
+    const c = app.notice;
+    if (g === "press" && c) { clearNotice(); app.notice = null; app.noticeWoke = false; return openChat(c, "notice"); }
+    if (g === "press" || g === "double") return dismissNotice();
+    return;
+  }
+  if (app.page === "alerts") {
+    if (g === "double") return show("hub");
+    if (g !== "press") return;
+    const a = app.alerts[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    if (!a) return hasEdith() ? openAlerts() : undefined;              // "Couldn't load": press to retry
+    return openAlert(a);
+  }
+  if (app.page === "mail") {
+    if (g === "double") return show("hub");
+    const m = app.mail?.items[ev.listEvent?.currentSelectItemIndex ?? 0];
+    if (g === "press" && m) { app.detail = mailDetail(m); return show("detail"); }
+    if (g === "press" && !app.mail && hasEdith()) return loadMailData();
     return;
   }
   if (app.page === "spec") return onSpecGesture(g);
@@ -1743,6 +1961,8 @@ function syncPhone() {
   const sleep = document.querySelector<HTMLSelectElement>("#sleepAfter");
   if (sleep) sleep.value = String(app.sleepAfter);
   if (code && document.activeElement !== code) code.value = app.edithCode;
+  const pops = document.querySelector<HTMLInputElement>("#popups");
+  if (pops) pops.checked = app.popups;
   const mirrorBox = document.querySelector<HTMLInputElement>("#mirror");
   if (mirrorBox) mirrorBox.checked = mirror.on;
 }
@@ -1761,6 +1981,8 @@ function wirePhone() {
     await app.bridge?.setLocalStorage("sleepAfter", String(app.sleepAfter));
     await app.bridge?.setLocalStorage("edithUrl", app.edithUrl);
     await app.bridge?.setLocalStorage("edithCode", app.edithCode);
+    app.popups = document.querySelector<HTMLInputElement>("#popups")?.checked !== false;
+    await app.bridge?.setLocalStorage("popups", app.popups ? "1" : "0");
     const mirrorOn = !!document.querySelector<HTMLInputElement>("#mirror")?.checked;
     await app.bridge?.setLocalStorage("mirror", mirrorOn ? "1" : "");
     mirror.setOn(mirrorOn && hasEdith());
@@ -1816,7 +2038,12 @@ function wireWorkPhone() {
 
 async function main() {
   wirePhone();
-  const bridge = mirrored(await waitForEvenAppBridge(), mirror);
+  const v = document.querySelector<HTMLElement>("#version");
+  if (v) v.textContent = `Version ${__APP_VERSION__}.`;
+  const raw = await waitForEvenAppBridge();
+  // Opened from the glasses' own menu or the phone's: the host says once, right after loading.
+  raw.onLaunchSource((src) => { app.launchedFrom = src; console.info("EDITH opened from", src); });
+  const bridge = mirrored(raw, mirror);
   app.bridge = bridge;
   // Up to 0.4.0 there was also a box for the shop's password. Forget what was in
   // it, unless it's the glasses code (48 hex digits) pasted in the wrong box.
@@ -1835,6 +2062,9 @@ async function main() {
   if (sleepSaved !== "" && SLEEP_CHOICES.includes(Number(sleepSaved))) app.sleepAfter = Number(sleepSaved);
   syncPhone();
 
+  app.seen = readSeen(await bridge.getLocalStorage("seen"));
+  app.popups = (await bridge.getLocalStorage("popups")) !== "0";
+  syncPhone();
   work.setPassword((await bridge.getLocalStorage("workPassword")) || "");
   syncWorkPhone();
   try { app.battery = (await bridge.getDeviceInfo())?.status?.batteryLevel ?? null; } catch { /* no glasses yet */ }
@@ -1851,13 +2081,15 @@ async function main() {
   if (app.handsFree) await bridge.audioControl(true, AudioInputSource.Glasses);
   // The shop, the board and the mailbox don't wait for the phone's location;
   // only the weather does.
-  await Promise.all([loadData(), loadWhere().then(loadHubData), work.load(false)]);
+  await Promise.all([loadData(), loadWhere().then(loadHubData), work.load(false), loadMailData()]);
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
   setInterval(() => { loadHubData(); }, HUB_EVERY_MS);
   setInterval(() => { if (app.page !== "work") work.load(false); }, WORK_EVERY_MS);
   setInterval(() => { loadWhere(); }, WHERE_EVERY_MS);
   setInterval(() => { checkWish().catch((err) => console.warn("Show me:", err)); }, WISH_EVERY_MS);
+  setInterval(() => { pollTexts().catch((err) => console.warn("Texts:", err)); }, TEXTS_EVERY_MS);
+  setInterval(() => { loadMailData().catch((err) => console.warn("Email:", err)); }, MAIL_EVERY_MS);
 }
 
 main().catch((err) => console.error("EDITH failed to start:", err));

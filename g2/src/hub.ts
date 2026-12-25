@@ -23,7 +23,7 @@ export interface HubInfo {
   at?: string;
 }
 
-export type AppId = "shop" | "work" | "todo" | "spec" | "edith" | "texts" | "email" | "calendar";
+export type AppId = "shop" | "work" | "todo" | "spec" | "edith" | "texts" | "email" | "alerts";
 
 /** One circle on the hub. `soon`: a placeholder that isn't built yet. */
 export interface HubApp { id: AppId; name: string; label: string; badge: string; detail: string; soon?: boolean }
@@ -35,7 +35,8 @@ export const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFract
 
 /** Two rows of four circles, left to right, top row first. Change the order or the apps here. */
 export function hubGrid(p: { shop: string; shopToday: number | null; work: string; workMine: number | null;
-  todosOpen: number | null; hasEdith: boolean; textsUnread?: number | null }): HubApp[] {
+  todosOpen: number | null; hasEdith: boolean; textsUnread?: number | null;
+  alerts?: number | null; alertTop?: string; mailNew?: number | null; mailAccounts?: number | null }): HubApp[] {
   const n = (x: number | null) => (x ? String(x) : "");
   return [
     { id: "shop", name: "Pro Shop", label: "Pro Shop", badge: n(p.shopToday), detail: p.shop },
@@ -46,8 +47,10 @@ export function hubGrid(p: { shop: string; shopToday: number | null; work: strin
     { id: "edith", name: "Talk to EDITH", label: "EDITH", badge: "", detail: "or hold anywhere" },
     { id: "texts", name: "Texts", label: "Texts", badge: p.hasEdith ? n(p.textsUnread ?? null) : "",
       detail: !p.hasEdith ? "set code on phone" : p.textsUnread ? `${p.textsUnread} unread` : "" },
-    { id: "email", name: "Email", label: "Email", badge: "", detail: "coming soon", soon: true },
-    { id: "calendar", name: "Calendar", label: "Calendar", badge: "", detail: "coming soon", soon: true },
+    { id: "email", name: "Email", label: "Email", badge: p.hasEdith ? n(p.mailNew ?? null) : "",
+      detail: !p.hasEdith ? "set code on phone" : p.mailAccounts === 0 ? "add an account on the Mac" : p.mailNew ? `${p.mailNew} urgent` : "" },
+    { id: "alerts", name: "Alerts", label: "Alerts", badge: n(p.alerts ?? null),
+      detail: p.alerts ? (p.alertTop || `${p.alerts} need you`) : p.alerts === 0 ? "all clear" : "" },
   ];
 }
 

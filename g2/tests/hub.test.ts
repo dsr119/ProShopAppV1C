@@ -29,10 +29,17 @@ test("the status box: weather, glasses battery, credits", () => {
 
 test("eight circles in two rows; swipes walk them and wrap", () => {
   const apps = hubGrid({ shop: "2 appts today · 3 tickets", shopToday: 2, work: "3 mine", workMine: 3, todosOpen: 4, hasEdith: true });
-  assert.deepEqual(apps.map((a) => a.id), ["shop", "work", "todo", "spec", "edith", "texts", "email", "calendar"]);
+  assert.deepEqual(apps.map((a) => a.id), ["shop", "work", "todo", "spec", "edith", "texts", "email", "alerts"]);
   assert.deepEqual(apps.map((a) => a.badge).slice(0, 4), ["2", "3", "4", ""]);
   assert.ok(apps.every((a) => a.label.length <= 9));
-  assert.deepEqual(apps.filter((a) => a.soon).map((a) => a.id), ["email", "calendar"]);
+  // Every circle is a working app now: no "not built yet" placeholders.
+  assert.deepEqual(apps.filter((a) => a.soon).map((a) => a.id), []);
+  const more = hubGrid({ shop: "", shopToday: null, work: "", workMine: null, todosOpen: 0, hasEdith: true, alerts: 3,
+    alertTop: "Shop · Mike: is my ball done?", mailNew: 1, mailAccounts: 1 });
+  assert.equal(more[7].badge, "3");
+  assert.equal(more[6].badge, "1");
+  assert.equal(hubGrid({ shop: "", shopToday: null, work: "", workMine: null, todosOpen: 0, hasEdith: true, mailAccounts: 0 })[6].detail,
+    "add an account on the Mac");
   assert.equal(moveSel(0, "down"), 1);
   assert.equal(moveSel(7, "down"), 0);
   assert.equal(moveSel(0, "up"), 7);

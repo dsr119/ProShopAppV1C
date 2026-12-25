@@ -2,13 +2,13 @@
   "package_id": "com.perfexxxxion.proshop",
   "edition": "202601",
   "name": "EDITH",
-  "version": "0.8.5",
+  "version": "0.9.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Your to-dos, texts (read, reply ideas, sending only the reply you press Send on) and the hub's credits and weather, from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases; work tickets through your own Supabase function.",
+      "desc": "Your to-dos, texts (sending only the reply you press Send on), sorted email (read-only), credits and weather from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases; work tickets through your own Supabase function.",
       "whitelist": [
         "https://ngghyuvykqqklztvvmld.supabase.co",
         "https://bkvijjqhyiyfkuavmerh.supabase.co",

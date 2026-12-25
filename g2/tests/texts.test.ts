@@ -31,9 +31,12 @@ test("the conversation box keeps the newest texts and drops the oldest that don'
 });
 
 test("the list: three ideas, say my own, new ideas, the whole thing; groups can't be answered", () => {
-  assert.deepEqual(replyActions(convo, null).map((a) => a.label), ["EDITH is thinking of replies…", "Say my own reply", "Whole conversation"]);
+  assert.deepEqual(replyActions(convo, null).map((a) => a.label), ["EDITH is thinking of replies…", "Say my own reply", "No reply needed", "Whole conversation"]);
   const acts = replyActions(convo, ["Yes, 5 works", "Make it 6?", "I'll let you know"]);
-  assert.deepEqual(acts.map((a) => a.label), ['"Yes, 5 works"', '"Make it 6?"', '"I\'ll let you know"', "Say my own reply", "Three different ideas", "Whole conversation"]);
+  assert.deepEqual(acts.map((a) => a.label), ['"Yes, 5 works"', '"Make it 6?"', '"I\'ll let you know"', "Say my own reply", "Three different ideas", "No reply needed", "Whole conversation"]);
+  // Doug wrote last: nothing to settle.
+  const mine = { ...convo, texts: [...convo.texts, { me: true, from: "Me", text: "ok", at: new Date().toISOString() }] };
+  assert.equal(replyActions(mine, []).some((a) => a.settle), false);
   assert.equal(acts[0].reply, "Yes, 5 works");
   assert.ok(acts.every((a) => bytes(a.label) <= 63));
   assert.match(replyActions(convo, [], "the Mac isn't answering")[0].label, /^No ideas: the Mac/);

@@ -25,7 +25,7 @@
 </head>
 <body>
   <h1>EDITH on your G2</h1>
-  <p>Your home screen for the apps we've made: Pro Shop, Work Tickets, To-do and Spec sheets. Settings live here; everything else happens on the glasses.</p>
+  <p>Your home screen on the glasses: Pro Shop, Work Tickets, To-do, Spec sheets, EDITH, Texts, Email and Alerts. Settings live here; everything else happens on the glasses. <span id="version" class="small"></span></p>
   <form id="settings">
     <label for="edithCode">Glasses code</label>
     <input id="edithCode" type="password" autocomplete="off" placeholder="The same code as the Even app's custom agent" />
@@ -46,6 +46,8 @@
     </select>
     <label for="edithUrl">EDITH Mac mini</label>
     <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
+    <label class="check"><input id="popups" type="checkbox" checked /> Pop up new texts on the glasses</label>
+    <p class="small">While EDITH is open, a new text shows over whatever is on screen for 15 seconds: press to read and reply, double press for later. It's also in Alerts.</p>
     <label class="check"><input id="mirror" type="checkbox" /> Mirror the glasses to my computer</label>
     <p class="small">While on, each screen also goes to your Mac mini, and http://100.125.75.56:8790/mirror on a computer with Tailscale shows it live. Only the newest screen is kept, in the Mac's memory. Texts and customers show there too, so leave it off when you don't need it.</p>
     <button type="submit">Save</button>
@@ -62,17 +64,25 @@
   <div id="code"></div>
   <button id="done" type="button" hidden>Done</button>
   <div id="workNote"></div>
+  <h2>Open EDITH from the glasses</h2>
+  <ul>
+    <li>Once: in the Even app, find the setting that picks which plugins show in the glasses' menu, and turn EDITH on. Keep the Even app and Tailscale running on the phone.</li>
+    <li>Then on the glasses: open the glasses menu, pick EDITH. The phone can stay in your pocket.</li>
+    <li>Double press on the home screen to close it.</li>
+  </ul>
   <h2>How it works</h2>
   <ul>
-    <li>The home screen shows the time, the glasses battery, the weather where you are, and roughly how much Anthropic API money is left (the Mac works it out; Anthropic's numbers run a few hours behind). Below are the apps: swipe, press to go in, double press inside an app to come back. Double press on the home screen exits.</li>
-    <li>Work Tickets: press a ticket to open it, Check off, or hold and talk to reply. The reply goes on the ticket. Tap then hold for Refresh and Undo check-off.</li>
-    <li>Pro Shop: swipe to move, press to open, double press to go back.</li>
-    <li>Hold to talk to EDITH. Release, check what it heard, press to send. Or turn on hands-free in the menu and just say "Hey EDITH".</li>
-    <li>Say "pull up the spec sheet for" a bowler's name. Press for fingers, span, thumb; on the span, swipe for Full, Cut to Cut, Cut to Outer.</li>
-    <li>To-do on the dashboard (or in the menu) shows your list, the same one as Punchlist. Press one for details, press again to tick it off. Tailscale needs to be on.</li>
-    <li>With this app open, "Hey Even, show my to-dos" (or the home screen, the appointments, the shop tickets, my work tickets, or someone's spec sheet) switches the glasses to it.</li>
-    <li>After the time above with no touch, the glasses go blank (the app keeps running). Any touch brings back where you were; that first touch does nothing else.</li>
-    <li>Tap then hold for the menu: Talk to EDITH, Spec sheet, To-do, Start or stop hands-free, Refresh, Switch house.</li>
+    <li>Home screen: the time, the glasses battery, the weather where you are, and roughly how much Anthropic API money is left. Below are the apps, with a number for what's new. Swipe to move the ring, press to go in, double press inside an app to come back.</li>
+    <li>Alerts: everything that needs you in one list. New texts, texts you haven't answered (shop customers after an hour, others after four), urgent email, the next appointment, to-dos due today or late. Press one to go to it; a text opens ready to reply. In a text, "No reply needed" takes it off the list.</li>
+    <li>Texts: press a conversation, pick one of EDITH's reply ideas or hold and say your own. The exact words show with who they go to; nothing is sent until you press.</li>
+    <li>Email: what your Mac has sorted in the last two days, urgent first. Read-only. Hold and say "read email" and its number for more.</li>
+    <li>Pro Shop: today's appointments and tickets, then All appointments and All tickets.</li>
+    <li>Work Tickets: press a ticket to open it, Check off, or hold and talk to reply.</li>
+    <li>To-do: your Punchlist board. Swipe the bright box, press to open a column, a card, or the to-do list.</li>
+    <li>Spec sheets: say a bowler's name. Press for fingers, span, thumb; after the thumb, change a number by wheel, or just say the change.</li>
+    <li>Hold anywhere to talk to EDITH. Or turn on hands-free in the menu (tap, then hold) and say "Hey EDITH".</li>
+    <li>"Hey Even, show my to-dos" (or the appointments, tickets, or someone's spec sheet) switches the glasses there while EDITH is open.</li>
+    <li>After the time above with no touch, the glasses go blank. Any touch brings back where you were.</li>
   </ul>
   <script type="module" src="/src/main.ts"></script>
 </body>
