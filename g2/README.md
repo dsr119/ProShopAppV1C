@@ -135,6 +135,21 @@ laptop) on your glasses.
 - **Phone screen:** the glasses code (the same one as the Even app's custom agent), the house, and
   the Mac mini's address (already filled in). Fill them in once.
 
+## Mirror on your computer
+
+Phone settings > **Mirror the glasses to my computer**, then Save. While it's
+on, every screen the app sends the glasses is also sent (after the glasses
+have it, so they're never slowed) to the Mac mini, and
+`http://100.125.75.56:8790/mirror` on any computer with Tailscale redraws it
+live. The page asks once for the glasses code. The Mac keeps only the newest
+screen, in memory, and forgets it after 10 minutes or when the mirror is
+switched off. Code: `src/mirror.ts` here, `src/mirror.mjs` in edith-agent.
+
+Lists move their highlight on the glasses without telling the app, so the
+mirror's highlight catches up on the next press; text that scrolls inside its
+box is shown from the top. Pages from the Even system itself (its menu, its
+exit dialog, notifications) aren't drawn by this app and don't show.
+
 ## How it fits together
 
 ```

@@ -62,7 +62,7 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
+import { sendMirror, ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
@@ -72,6 +72,7 @@ import { TILE_H, TILE_W, tileBytes } from "./icons";
 import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
   type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
+import { Mirror, mirrored } from "./mirror";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
@@ -194,6 +195,9 @@ const app = {
 
 const hasEdith = () => !!app.edithCode || isDemo();
 const edith = (): Edith => ({ url: app.edithUrl || EDITH_DEFAULT_URL, code: app.edithCode });
+
+// A copy of each screen for the mirror page on the Mac (phone setting, off by default).
+const mirror = new Mirror((shot) => sendMirror(edith(), shot));
 
 const work = createWorkTickets({
   bridge: () => app.bridge,
@@ -1695,6 +1699,8 @@ function syncPhone() {
   const sleep = document.querySelector<HTMLSelectElement>("#sleepAfter");
   if (sleep) sleep.value = String(app.sleepAfter);
   if (code && document.activeElement !== code) code.value = app.edithCode;
+  const mirrorBox = document.querySelector<HTMLInputElement>("#mirror");
+  if (mirrorBox) mirrorBox.checked = mirror.on;
 }
 
 function wirePhone() {
@@ -1711,6 +1717,9 @@ function wirePhone() {
     await app.bridge?.setLocalStorage("sleepAfter", String(app.sleepAfter));
     await app.bridge?.setLocalStorage("edithUrl", app.edithUrl);
     await app.bridge?.setLocalStorage("edithCode", app.edithCode);
+    const mirrorOn = !!document.querySelector<HTMLInputElement>("#mirror")?.checked;
+    await app.bridge?.setLocalStorage("mirror", mirrorOn ? "1" : "");
+    mirror.setOn(mirrorOn && hasEdith());
     if (note) note.textContent = "Saved. The glasses are updated.";
     await show(app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.page === "voice" || app.page === "detail" ? app.back : app.page);
     await Promise.all([loadData(), loadHubData()]);
@@ -1763,7 +1772,7 @@ function wireWorkPhone() {
 
 async function main() {
   wirePhone();
-  const bridge = await waitForEvenAppBridge();
+  const bridge = mirrored(await waitForEvenAppBridge(), mirror);
   app.bridge = bridge;
   // Up to 0.4.0 there was also a box for the shop's password. Forget what was in
   // it, unless it's the glasses code (48 hex digits) pasted in the wrong box.
@@ -1777,6 +1786,7 @@ async function main() {
   if (PLACES.includes(saved)) app.place = saved;
   app.handsFree = (await bridge.getLocalStorage("handsfree")) === "1" && hasEdith();
   app.edithUrl = (await bridge.getLocalStorage("edithUrl")) || EDITH_DEFAULT_URL;
+  mirror.setOn((await bridge.getLocalStorage("mirror")) === "1" && hasEdith());
   const sleepSaved = await bridge.getLocalStorage("sleepAfter");
   if (sleepSaved !== "" && SLEEP_CHOICES.includes(Number(sleepSaved))) app.sleepAfter = Number(sleepSaved);
   syncPhone();

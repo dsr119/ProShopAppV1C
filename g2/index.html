@@ -18,6 +18,9 @@
     h2 { font-size: 17px; margin: 28px 0 4px; }
     a { color: var(--accent); }
     ul { color: var(--muted); padding-left: 20px; }
+    .small { color: var(--muted); font-size: 14px; }
+    label.check { display: flex; gap: 8px; align-items: center; }
+    label.check input { width: auto; margin: 0; }
   </style>
 </head>
 <body>
@@ -43,6 +46,8 @@
     </select>
     <label for="edithUrl">EDITH Mac mini</label>
     <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
+    <label class="check"><input id="mirror" type="checkbox" /> Mirror the glasses to my computer</label>
+    <p class="small">While on, each screen also goes to your Mac mini, and http://100.125.75.56:8790/mirror on a computer with Tailscale shows it live. Only the newest screen is kept, in the Mac's memory. Texts and customers show there too, so leave it off when you don't need it.</p>
     <button type="submit">Save</button>
     <div id="saved"></div>
   </form>
