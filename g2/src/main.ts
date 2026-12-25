@@ -57,7 +57,8 @@ import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadH
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
-import { appLabel, creditsBox, hubApps, hubHead, weatherBox, type HubApp, type HubInfo } from "./hub";
+import { hubGrid, moveSel, statusBox, timeBox, type HubApp, type HubInfo } from "./hub";
+import { TILE_H, TILE_W, tileBytes } from "./icons";
 import { createWorkTickets, type WorkGesture } from "./work/app";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
@@ -97,7 +98,8 @@ const app = {
   hub: null as HubInfo | null,
   hubError: "",
   hubApps: [] as HubApp[],
-  hubShown: "",             // the app list as last drawn
+  hubSel: 0,                // the circle with the bright ring
+  tilesShown: ["", "", "", ""] as string[],   // what each icon image last showed, so only changes are sent
   battery: null as number | null,
   where: null as { lat: number; lon: number } | null,
   detail: "",
@@ -199,49 +201,68 @@ function headLine(): string {
 
 function currentApps(): HubApp[] {
   const today = shopToday();
-  const shop = app.updated === "Loading…" ? "" : app.updated.startsWith("Couldn't") ? "offline"
-    : shopSummary(app.appts, app.tickets, app.place, today);
+  const loaded = app.updated !== "Loading…" && !app.updated.startsWith("Couldn't");
+  const shop = app.updated === "Loading…" ? "" : loaded ? shopSummary(app.appts, app.tickets, app.place, today) : "offline";
+  const shopToday_ = loaded ? Number(/^(\d+)/.exec(shop)?.[1] ?? 0) : null;
   const todosOpen = app.todos ? app.todos.filter((t) => !t.done).length : app.hub?.todosOpen ?? null;
-  return hubApps({ shop, work: work.summary(), todosOpen, hasEdith: hasEdith() });
+  const w = work.summary();
+  return hubGrid({ shop, shopToday: shopToday_, work: w, workMine: Number(/^(\d+) mine/.exec(w)?.[1] ?? 0) || null,
+    todosOpen, hasEdith: hasEdith() });
 }
 
-const hubHeadLine = () => hubHead(clock(), longDate(shopToday()), app.battery, holdHint());
-const hubWeather = () => (hasEdith() ? weatherBox(app.hub) : "WEATHER\nSet the glasses code\non your phone");
-const hubCredits = () => (hasEdith() ? creditsBox(app.hub, app.hubError) : "API CREDITS\nSet the glasses code\non your phone");
+const hubTime = () => timeBox(clock(), longDate(shopToday()), app.hubApps[app.hubSel]);
+const hubStatus = () => statusBox(app.hub, app.battery, app.hubError, hasEdith());
 
+// Doug's sketch: a time/date box and a status box on top, then two rows of
+// four round app icons. The icons are four images (two circles each, the
+// most a page can hold); swipes move the bright ring, press opens. The time
+// box takes the touches (a swipe on text that can't scroll comes in as up
+// or down).
 function hubPage() {
   app.hubApps = currentApps();
-  const items = app.hubApps.map(appLabel);
-  app.hubShown = items.join("|");
-  const box = (id: number, name: string, x: number, content: string) => ({
-    xPosition: x, yPosition: 34, width: 286, height: 96, containerID: id, containerName: name, content,
-    isEventCapture: 0, borderWidth: 1, borderColor: 6, borderRadius: 6, paddingLength: 6,
+  app.tilesShown = ["", "", "", ""];   // a rebuilt page starts with empty images
+  const box = (id: number, name: string, x: number, content: string, capture: number) => ({
+    xPosition: x, yPosition: 0, width: 284, height: 96, containerID: id, containerName: name, content,
+    isEventCapture: capture, borderWidth: 1, borderColor: 8, borderRadius: 8, paddingLength: 6,
   });
   return {
-    containerTotalNum: 4,
-    textObject: [
-      text(1, "hhead", 0, 32, hubHeadLine(), 0, { textColor: 4 }),
-      box(2, "weather", 0, hubWeather()),
-      box(3, "credits", 290, hubCredits()),
-    ],
-    listObject: [{
-      xPosition: 0, yPosition: 134, width: W, height: H - 134,
-      containerID: 4, containerName: "apps", isEventCapture: 1,
-      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
-    }],
+    containerTotalNum: 6,
+    textObject: [box(1, "htime", 0, hubTime(), 1), box(2, "hstatus", 292, hubStatus(), 0)],
+    imageObject: [0, 1, 2, 3].map((i) => ({
+      xPosition: (i % 2) * TILE_W, yPosition: 100 + Math.floor(i / 2) * (TILE_H + 4), width: TILE_W, height: TILE_H,
+      containerID: 10 + i, containerName: `tile${i}`,
+    })),
     menuObject: menu(),
   };
 }
 
-// In place (clock, weather, credits), unless the app list changed: a list can't be edited in place.
+// The icon images: only the ones whose look changed are sent, one at a time.
+let tileQueue: Promise<unknown> = Promise.resolve();
+function sendTiles() {
+  tileQueue = tileQueue.then(async () => {
+    for (let i = 0; i < 4; i++) {
+      if (!app.bridge || app.page !== "hub" || app.asleep) return;
+      const pair = [app.hubApps[i * 2], app.hubApps[i * 2 + 1]] as [HubApp, HubApp];
+      const sel = Math.floor(app.hubSel / 2) === i ? app.hubSel % 2 : -1;
+      const key = JSON.stringify([pair.map((a) => [a.id, a.badge, a.label]), sel]);
+      if (app.tilesShown[i] === key) continue;
+      const r = await app.bridge.updateImageRawData({ containerID: 10 + i, containerName: `tile${i}`, imageData: tileBytes(pair, sel) } as never);
+      if (String(r) !== "success") console.warn(`Hub icon ${i}:`, r);
+      else app.tilesShown[i] = key;
+    }
+  }).catch((err) => console.warn("Hub icons:", err));
+  return tileQueue;
+}
+
+// In place: the two boxes and whichever icons changed.
 async function redrawHub() {
   if (!app.bridge || app.page !== "hub" || app.asleep) return;
-  if (currentApps().map(appLabel).join("|") !== app.hubShown) return show("hub");
+  app.hubApps = currentApps();
   const up = (id: number, name: string, content: string) =>
     app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
-  await up(1, "hhead", hubHeadLine());
-  await up(2, "weather", hubWeather());
-  await up(3, "credits", hubCredits());
+  await up(1, "htime", hubTime());
+  await up(2, "hstatus", hubStatus());
+  await sendTiles();
 }
 
 async function loadHubData() {
@@ -267,6 +288,8 @@ async function loadWhere() {
 }
 
 async function openApp(id: HubApp["id"]) {
+  const a = app.hubApps.find((x) => x.id === id);
+  if (a?.soon) { app.detail = `${a.name}\n\nNot built yet. Tell Claude what you want it to show.`; return show("detail"); }
   if (id === "shop") return show("dash");
   if (id === "work") return openWork();
   if (id === "todo") return openTodos();
@@ -583,6 +606,10 @@ async function show(page: Page) {
   if ((page === "voice" || page === "detail") && app.page !== "voice" && app.page !== "detail") app.back = app.page;
   app.page = page;
   if (page === "work") return work.redraw();
+  if (page === "hub") {
+    await app.bridge.rebuildPageContainer(hubPage() as never);
+    return sendTiles();
+  }
   await app.bridge.rebuildPageContainer((page === "voice" ? voicePage() : pageLayout(page)) as never);
 }
 
@@ -1113,13 +1140,17 @@ async function onEvent(ev: EvenHubEvent) {
       app.said = "";
       return show("board");
     }
+    if (app.page === "hub") {
+      app.hubSel = moveSel(app.hubSel, g);
+      return redrawHub();
+    }
     return app.page === "spec" ? onSpecGesture(g) : undefined;
   }
 
   if (app.page === "hub") {
     if (g === "double") return app.bridge?.shutDownPageContainer(1);   // the system's exit dialog
     if (g !== "press") return;
-    const a = app.hubApps[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    const a = app.hubApps[app.hubSel];
     return a ? openApp(a.id) : undefined;
   }
   if (app.page === "dash") {
@@ -1306,6 +1337,7 @@ async function main() {
   });
 
   await bridge.createStartUpPageContainer(hubPage() as never);
+  await sendTiles();
   armSleep();
   bridge.onEvenHubEvent((ev) => { onEvent(ev).catch((err) => console.error(err)); });
   // The glasses mic can only open once the startup page exists.

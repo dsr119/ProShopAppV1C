@@ -5,14 +5,24 @@ Our own home screen for the glasses, with the apps we've made inside it.
 
 ## The hub (home screen)
 
-- **Top line:** the time, the date, the glasses battery, and what holding does.
-- **Weather** where the phone is (Open-Meteo, through the Mac; the app asks
-  for location once). Without location, the Mac's own `weather.lat/lon` is used.
-- **API credits:** roughly how much Anthropic API money is left, this month's
-  spend, and how fresh the numbers are. Anthropic has no balance number for
-  apps, so the Mac works it out from an Admin API key and the last top-up
-  (edith-agent `docs/mac-setup.md`, "The glasses hub"). Anthropic's numbers
-  run 4 to 24 hours behind.
+Laid out from Doug's sketch (0.7.0):
+
+- **Top left:** the time, the date, and the name of the app the ring is on
+  (with its count).
+- **Top right:** the weather where the phone is (Open-Meteo, through the Mac;
+  the app asks for location once, else the Mac's own `weather.lat/lon`), the
+  glasses battery, and roughly how much Anthropic API money is left. There is
+  no balance number for apps, so the Mac works it out from an Admin API key
+  and the last top-up (edith-agent `docs/mac-setup.md`, "The glasses hub").
+  What the box shows is `statusBox` in `src/hub.ts`.
+- **Two rows of four round icons:** Pro Shop, Tickets (Work Tickets), To-do,
+  Specs, then EDITH, Texts, Email, Calendar. Counts sit on the icon like a
+  phone badge. **Swipe** moves the bright ring (wrapping around), **press**
+  opens, double press inside an app comes back. Double press on the hub
+  exits. Hold anywhere to talk to EDITH. Texts, Email and Calendar are
+  placeholders for now. The apps and their order are `hubGrid` in
+  `src/hub.ts`; the icons are drawn in `src/icons.ts`. A page can hold at
+  most four images (288 x 144 each), so each image is half a row.
 - **Talking to EDITH pops up** in a box over the bottom of the screen you're
   on (hold anywhere), instead of taking over the whole display. The glasses
   draw boxes see-through, so whatever the box would cover is hidden while
