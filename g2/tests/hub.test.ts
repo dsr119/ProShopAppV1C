@@ -32,7 +32,7 @@ test("eight circles in two rows; swipes walk them and wrap", () => {
   assert.deepEqual(apps.map((a) => a.id), ["shop", "work", "todo", "spec", "edith", "texts", "email", "calendar"]);
   assert.deepEqual(apps.map((a) => a.badge).slice(0, 4), ["2", "3", "4", ""]);
   assert.ok(apps.every((a) => a.label.length <= 9));
-  assert.deepEqual(apps.filter((a) => a.soon).map((a) => a.id), ["texts", "email", "calendar"]);
+  assert.deepEqual(apps.filter((a) => a.soon).map((a) => a.id), ["email", "calendar"]);
   assert.equal(moveSel(0, "down"), 1);
   assert.equal(moveSel(7, "down"), 0);
   assert.equal(moveSel(0, "up"), 7);

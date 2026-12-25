@@ -2,13 +2,13 @@
   "package_id": "com.perfexxxxion.proshop",
   "edition": "202601",
   "name": "EDITH",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "The hub's API credits, weather and to-dos, and your to-do list, from the EDITH Mac mini at home (over Tailscale); today's appointments, open tickets and bowlers' spec sheets from the shop's databases; and your work helpdesk tickets through your own Supabase function.",
+      "desc": "Your to-dos, texts (read, reply ideas, sending only the reply you press Send on) and the hub's credits and weather, from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases; work tickets through your own Supabase function.",
       "whitelist": [
         "https://ngghyuvykqqklztvvmld.supabase.co",
         "https://bkvijjqhyiyfkuavmerh.supabase.co",
@@ -21,7 +21,7 @@
     },
     {
       "name": "g2-microphone",
-      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a work ticket."
+      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a text or a work ticket."
     }
   ],
   "supported_languages": [
