@@ -15,8 +15,8 @@
 //
 // Pro Shop:
 //   Dashboard the time, today's appointments, open tickets. Below them:
-//             All appointments, All tickets, Talk to EDITH. Double press goes
-//             back to the hub.
+//             All appointments, All tickets. Double press goes back to the
+//             hub. (To-do has its own icon on the hub, not in here.)
 //   Lists     every booking from today on / every open ticket. Press one
 //             for its details; double press goes back.
 //   Hold      talk to EDITH (OpenClaw on the Mac mini, the same agent as
@@ -46,7 +46,7 @@
 //             turn the display off). Any touch wakes it to where you were;
 //             that first touch does nothing else. "Show me…" and "Hey EDITH"
 //             wake it too.
-//   Menu      (tap, then long press) Talk to EDITH, Spec sheet, To-do,
+//   Menu      (tap, then long press) Talk to EDITH, Spec sheet,
 //             Refresh, Switch house, Start / Stop hands-free.
 //
 // The phone screen holds the settings: the Mac mini's address and
@@ -73,7 +73,7 @@ import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longD
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
-import { newWish, todoNav, todoRows, type Todo, type TodoRow } from "./todo";
+import { newWish, todoRows, type Todo, type TodoRow } from "./todo";
 import { boardHead, cardActions, cardLabel, cardsIn, cardText, columnBox, columnOf, columnTitle, firstFocus, focusOfStatus,
   movedLine, moveFocus, stripBox, withMove, type Board, type Card, type CardAction, type Focus, type Status } from "./board";
 
@@ -171,7 +171,6 @@ const app = {
   draft: { token: "", name: "", text: "" },
   sendNote: "",
   lastWish: "",                  // the last "show me…" already acted on
-  navShown: "",                  // the to-do line on the dashboard as last drawn
   // sleep: a blank page after a while with no touch
   sleepAfter: SLEEP_DEFAULT,     // seconds, 0 = never
   asleep: false,
@@ -194,7 +193,6 @@ function menu() {
     menuItems: [
       { itemName: "Talk to EDITH", itemID: 1 },
       { itemName: "Spec sheet", itemID: 5 },
-      { itemName: "To-do", itemID: 6 },
       { itemName: app.handsFree ? "Stop hands-free" : "Start hands-free", itemID: 4 },
       { itemName: "Refresh", itemID: 2 },
       { itemName: "Switch house", itemID: 3 },
@@ -210,7 +208,11 @@ function text(id: number, name: string, y: number, h: number, content: string, c
   return { xPosition: 0, yPosition: y, width: W, height: h, containerID: id, containerName: name, content, isEventCapture: capture, paddingLength: 4, ...extra };
 }
 
-const nav = () => [todoNav(app.todos, shopToday()), "▶ All appointments", "▶ All tickets", "▶ Talk to EDITH"];
+// Pro Shop's list under the dashboard boxes. Only two lines, so both sit on
+// screen with room to spare (the glasses cut off a list's last line when it
+// fills its box to the bottom edge). To-do lives on the hub, not here, and
+// talking to EDITH is a hold anywhere (or the menu).
+const NAV = ["▶ All appointments", "▶ All tickets"];
 
 const clock = () => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
 const holdHint = () => (!hasEdith() ? "Set code on phone" : app.handsFree ? '● Say "Hey EDITH"' : "Hold: EDITH");
@@ -347,12 +349,11 @@ async function openWork() {
 function dashPage() {
   const today = shopToday();
   const box = (id: number, name: string, x: number, content: string) => ({
-    xPosition: x, yPosition: 34, width: 286, height: 168, containerID: id, containerName: name, content,
+    xPosition: x, yPosition: 34, width: 286, height: 156, containerID: id, containerName: name, content,
     isEventCapture: 0, borderWidth: 1, borderColor: 6, borderRadius: 6, paddingLength: 6,
   });
   const loading = app.updated === "Loading…";
-  const items = nav();
-  app.navShown = items[0];
+  const items = NAV;
   return {
     containerTotalNum: 4,
     textObject: [
@@ -361,7 +362,7 @@ function dashPage() {
       box(3, "tickets", 290, loading ? "" : dashTickets(app.tickets, app.place, today)),
     ],
     listObject: [{
-      xPosition: 0, yPosition: 206, width: W, height: 82,
+      xPosition: 0, yPosition: 194, width: W, height: 88,
       containerID: 4, containerName: "nav", isEventCapture: 1,
       itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
     }],
@@ -759,9 +760,7 @@ async function loadTodoData(redraw = true) {
   if (redraw && app.page === "hub") await redrawHub();
 }
 
-// In place, unless the to-do line in the list changed (a list can't be edited in place).
 async function redrawDash() {
-  if (nav()[0] !== app.navShown) return show("dash");
   return refreshDash();
 }
 
@@ -1379,7 +1378,6 @@ async function onMenu(id: number) {
     return loadData();
   }
   if (id === 4) return setHandsFree(!app.handsFree);
-  if (id === 6) return openTodos();
   if (id === 5) {
     await show("voice");
     newConversationIfDone();
@@ -1444,11 +1442,7 @@ async function onEvent(ev: EvenHubEvent) {
     if (g === "double") return show("hub");
     if (g !== "press") return;
     const i = ev.listEvent?.currentSelectItemIndex ?? 0;
-    if (i === 0) return openTodos();
-    if (i === 1) return show("appts");
-    if (i === 2) return show("tickets");
-    await show("voice");
-    return startRecording(false);
+    return show(i === 1 ? "tickets" : "appts");
   }
   if (app.page === "appts" || app.page === "tickets") {
     if (g === "double") return show("dash");

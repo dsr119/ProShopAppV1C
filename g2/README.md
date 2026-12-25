@@ -45,7 +45,7 @@ laptop) on your glasses.
 
 - **Dashboard** (Pro Shop's main screen): the time and date, today's appointments
   and the next one coming, and open tickets with the urgent and overdue ones
-  first. Below that: **All appointments**, **All tickets**, **Talk to EDITH**.
+  first. Below that: **All appointments** and **All tickets** (to-do is its own icon on the hub).
   Swipe to move, press to open. Double press here goes back to the hub.
 - **All appointments** lists every booking from today out two weeks;
   **All tickets** lists every open ticket. Press one for its details. Double
@@ -85,7 +85,7 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **To-do** (top of the dashboard list, or menu → To-do) opens Doug's
+- **To-do** (its icon on the hub) opens Doug's
   **board**, the same one as Punchlist: a strip for the to-do list on top,
   then **Backlog, To Do, Doing, Done** side by side, each with its count and
   the first cards. Swipe to move the bright box, press to open it, double
