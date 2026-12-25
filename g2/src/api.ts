@@ -232,3 +232,9 @@ export async function sendReply(e: Edith, token: string): Promise<void> {
   if (isDemo()) return;
   await edith(e, "/app/texts/send", { token }, 130000);   // the first send, macOS may wait for a click on the Mac
 }
+
+/** A copy of the glasses screen for the mirror page on the Mac (only while the mirror is on). */
+export async function sendMirror(e: Edith, shot: unknown): Promise<void> {
+  if (isDemo() || !e.code) return;
+  await edith<{ ok?: boolean }>(e, "/app/mirror", shot, 5000);
+}
