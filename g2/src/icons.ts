@@ -94,14 +94,18 @@ export function drawTile(c: Ctx, apps: [HubApp, HubApp], selected: number): void
 }
 
 let canvas: HTMLCanvasElement | null = null;
+const drawn = new Map<string, number[]>();   // a swipe back to a ring already drawn needs no new drawing
 
-/** The tile as one byte of grey per pixel, row by row. */
-export function tileBytes(apps: [HubApp, HubApp], selected: number): number[] {
+/** The tile as one byte of grey per pixel, row by row. `key` names the look, for reuse. */
+export function tileBytes(apps: [HubApp, HubApp], selected: number, key = ""): number[] {
+  const kept = key ? drawn.get(key) : undefined;
+  if (kept) return kept;
   canvas ??= Object.assign(document.createElement("canvas"), { width: TILE_W, height: TILE_H });
   const c = canvas.getContext("2d", { willReadFrequently: true })!;
   drawTile(c, apps, selected);
   const rgba = c.getImageData(0, 0, TILE_W, TILE_H).data;
   const out = new Array<number>(TILE_W * TILE_H);
   for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
+  if (key) { if (drawn.size > 40) drawn.clear(); drawn.set(key, out); }
   return out;
 }
