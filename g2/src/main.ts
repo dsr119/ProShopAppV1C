@@ -80,6 +80,7 @@ import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, next
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
 import { applyChange, changeNote, currentLabel, editFields, fieldRow, reviewText, turn, unchanged, wheelFor, wheelStart,
   wheelText, type EditField, type WheelValue } from "./spec-edit";
+import { spokenChange } from "./spec-voice";
 import { newWish, todoRows, type Todo, type TodoRow } from "./todo";
 import { boardHead, cardActions, cardLabel, cardsIn, cardText, columnBox, columnOf, columnTitle, firstFocus, focusOfStatus,
   movedLine, moveFocus, stripBox, withMove, type Board, type Card, type CardAction, type Focus, type Status } from "./board";
@@ -156,6 +157,7 @@ const app = {
   wheelAt: 0,
   editStep: "review" as "review" | "same" | "saving" | "saved" | "error",
   editNote: "",             // what went wrong, or how the save went
+  changeAsked: "",          // a spoken change EDITH asked about; the answer is added to it
   // to-dos, from the EDITH Mac mini
   edithUrl: EDITH_DEFAULT_URL,
   edithCode: "",
@@ -785,6 +787,36 @@ async function onSpecEditGesture(g: Gesture, index: number) {
   }
 }
 
+const SHEET_PAGES: Page[] = ["spec", "specedit", "specwheel", "specreview"];
+const sheetOpen = () => !!app.spec && SHEET_PAGES.includes(app.back);
+
+// A spoken change goes to the same Was / New screen as the wheel (or to the
+// wheel, when no amount was said); when it's unclear, EDITH asks.
+async function onSpokenChange(ch: ReturnType<typeof spokenChange> & object) {
+  const said = app.heard;
+  app.heard = "";
+  if ("ask" in ch) {
+    app.log.push(`You: ${said}`, `EDITH: ${ch.ask}`);
+    app.changeAsked = said;
+    app.done = true;
+    app.step = "answer";
+    if (app.handsFree) app.awaitUntil = Date.now() + ANSWER_WAIT_MS;
+    return refreshVoice();
+  }
+  app.step = "answer";
+  app.done = true;
+  app.editFields = editFields(app.spec!.snapshot);
+  app.editField = ch.field;
+  app.wheel = wheelFor(ch.field, app.spec!.snapshot);
+  if ("open" in ch) {
+    app.wheelAt = wheelStart(ch.field, app.wheel, app.spec!.snapshot);
+    return show("specwheel");
+  }
+  app.wheelAt = ch.index;
+  app.editStep = unchanged(ch.field, app.spec!.snapshot, ch.value) ? "same" : "review";
+  return show("specreview");
+}
+
 // Saved only here, after the press on old → new. The sheet is read again
 // first, so a change made at the shop since it was opened isn't overwritten.
 async function saveChange() {
@@ -1273,6 +1305,18 @@ async function stopRecording() {
 
 async function sendHeard() {
   stopCountdown();
+  // With a sheet open, "change her thumb hole to 31/32" changes that sheet.
+  if (sheetOpen() && !app.wantSpecName) {
+    const hear = (w: string) => spokenChange(w, app.spec!.snapshot, currentPart(), app.spanMode);
+    let ch = hear(app.heard);
+    // An answer to EDITH's question ("middle", "left") finishes the change asked before.
+    if (app.changeAsked && (!ch || "ask" in ch)) {
+      const both = hear(`${app.changeAsked} ${app.heard}`);
+      if (both && (!("ask" in both) || !ch)) ch = both;
+    }
+    app.changeAsked = "";
+    if (ch) return onSpokenChange(ch);
+  }
   // Spec sheets are looked up right here, not by EDITH.
   const name = app.wantSpecName ? specRequest(`spec sheet ${app.heard}`) : specRequest(app.heard);
   if (name !== null) return openSpec(name);

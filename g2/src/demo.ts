@@ -1,6 +1,7 @@
 // Made-up rows for trying the app in the simulator without the shop's data:
 // open http://localhost:5173/?demo
-// Add &heard=pull+up+the+spec+sheet+for+sample to make "what EDITH heard" that.
+// Add &heard=pull+up+the+spec+sheet+for+sample to make "what EDITH heard" that
+// (several, split by |, are heard one per hold).
 import type { Appointment, Ticket } from "./shop";
 import { addDays } from "./shop";
 import type { SpecBowler } from "./api";

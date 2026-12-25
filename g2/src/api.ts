@@ -179,9 +179,15 @@ export async function screenWish(e: Edith): Promise<ScreenWish> {
 // Voice. Step 1: Whisper on the Mac turns the audio into words, nothing done
 // yet. Step 2: the confirmed words go to OpenClaw, the agent behind "Hey
 // Even", which keeps track of the conversation itself.
+let demoHolds = 0;
+
 export async function transcribe(e: Edith, audio: string): Promise<{ heard?: string }> {
-  if (isDemo()) return { heard: new URLSearchParams(location.search).get("heard")
-    || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
+  if (isDemo()) {
+    // &heard=a|b|c: the first hold hears a, the next b, and so on (the last one repeats).
+    const said = (new URLSearchParams(location.search).get("heard") || "").split("|").filter(Boolean);
+    const heard = said[Math.min(demoHolds++, said.length - 1)];
+    return { heard: heard || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
+  }
   return edith(e, "/app/listen", { audio }, 20000);
 }
 

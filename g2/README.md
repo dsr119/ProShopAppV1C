@@ -90,6 +90,17 @@ laptop) on your glasses.
   note "Changed on the glasses: …", the old one kept in its history. If the
   sheet was changed at the shop since it was opened, the save is refused and
   the newer sheet is loaded. Text (notes, ovals, brands) isn't changed here.
+
+  **By voice.** With a sheet open, hold and say the change: "change her thumb
+  hole to 31/32", "middle span cut to cut four and fifteen thirty-seconds",
+  "ring lateral pitch 3/8 right". It goes to the same Was / New screen, with
+  the bowler's name, and saves only on the press. Fractions are understood
+  the ways Deepgram writes them ("31, 30 seconds", "31 32nds", "five
+  sixteenths", "47 64ths", "four and a half"). The part on screen fills in
+  what's left out ("hole" on the thumb part is the thumb hole); a pitch keeps
+  its direction unless you say one. If it isn't clear which number, or the
+  size isn't one ProshopSpeccy takes, EDITH asks, and the answer ("middle")
+  finishes the change. Say just "change the thumb hole" to open its wheel.
 - **Hands-free** (menu → Start hands-free): the mic stays open while the app
   is open. Say "Hey EDITH, make a work order for…". The words show with a 3
   second countdown, then send. Double press stops it, and press sends it right
