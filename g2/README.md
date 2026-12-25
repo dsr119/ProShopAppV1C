@@ -1,12 +1,52 @@
-# Pro Shop on the Even G2
+# EDITH on the Even G2
+
+Our own home screen for the glasses, with the apps we've made inside it.
+(Even apps can't open each other, so this is one app with everything in it.)
+
+## The hub (home screen)
+
+Laid out from Doug's sketch (0.7.0):
+
+- **Top left:** the time, the date, and the name of the app the ring is on
+  (with its count).
+- **Top right:** the weather where the phone is (Open-Meteo, through the Mac;
+  the app asks for location once, else the Mac's own `weather.lat/lon`), the
+  glasses battery, and roughly how much Anthropic API money is left. There is
+  no balance number for apps, so the Mac works it out from an Admin API key
+  and the last top-up (edith-agent `docs/mac-setup.md`, "The glasses hub").
+  What the box shows is `statusBox` in `src/hub.ts`.
+- **Two rows of four round icons:** Pro Shop, Tickets (Work Tickets), To-do,
+  Specs, then EDITH, Texts, Email, Calendar. Counts sit on the icon like a
+  phone badge. **Swipe** moves the bright ring (wrapping around), **press**
+  opens, double press inside an app comes back. Double press on the hub
+  exits. Hold anywhere to talk to EDITH. Texts, Email and Calendar are
+  placeholders for now. The apps and their order are `hubGrid` in
+  `src/hub.ts`; the icons are drawn in `src/icons.ts`. A page can hold at
+  most four images (288 x 144 each), so each image is half a row.
+- **Talking to EDITH pops up** in a box over the bottom of the screen you're
+  on (hold anywhere), instead of taking over the whole display. The glasses
+  draw boxes see-through, so whatever the box would cover is hidden while
+  it's up; the top of the screen (clock, weather, credits, a list's title)
+  stays. Double press or press when done to close it.
+- **Apps:** Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH, each
+  with a one-line count. Press to go in; double press inside comes back to the
+  hub. Double press on the hub exits. Hold anywhere to talk to EDITH.
+- **Work Tickets** (`src/work/`) is the separate Work Tickets app
+  (`../g2-tickets`) moved in: same screens, its own password and Outlook
+  sign-in on the phone screen. `src/work/tickets.ts` is a copy of
+  `g2-tickets/src/tickets.ts`; keep them the same while both exist.
+- "Hey Even, show the home screen" / "show my work tickets" switch to them
+  while the app is open (`edith show hub` / `edith show work` on the Mac).
+
+## Pro Shop
 
 The day board and EDITH (the shop's voice assistant, Jarvis on the shop
 laptop) on your glasses.
 
-- **Dashboard** (the main screen): the time and date, today's appointments
+- **Dashboard** (Pro Shop's main screen): the time and date, today's appointments
   and the next one coming, and open tickets with the urgent and overdue ones
   first. Below that: **All appointments**, **All tickets**, **Talk to EDITH**.
-  Swipe to move, press to open. Double press here exits the app.
+  Swipe to move, press to open. Double press here goes back to the hub.
 - **All appointments** lists every booking from today out two weeks;
   **All tickets** lists every open ticket. Press one for its details. Double
   press goes back.
@@ -35,7 +75,7 @@ laptop) on your glasses.
   3. **Thumb:** forward, reverse, left and right pitch around the slug and
      hole size, with the insert type.
 
-  **Press** for the next part, **double press** to go back to the dashboard.
+  **Press** for the next part, **double press** to go back (to the hub, or the dashboard if you came from Pro Shop).
   No-thumb sheets only have the fingers. Sheets are read-only here. They're
   looked up directly, not by EDITH, so they don't use Claude at all.
 - **Hands-free** (menu → Start hands-free): the mic stays open while the app
@@ -45,12 +85,24 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **To-do** (top of the dashboard list, or menu → To-do): Doug's to-do list,
-  the same one as Punchlist and "Hey Even, what's on my to-do list". Overdue
-  first, then today, coming up, no date; starred first in each; ones finished
-  today at the bottom. Press one for its details, press again to tick it off
-  (or put a finished one back). It comes from the EDITH Mac mini at home over
-  Tailscale (`edith-agent` bridge, `/app/todos`), so Tailscale has to be on.
+- **To-do** (top of the dashboard list, or menu → To-do) opens Doug's
+  **board**, the same one as Punchlist: a strip for the to-do list on top,
+  then **Backlog, To Do, Doing, Done** side by side, each with its count and
+  the first cards. Swipe to move the bright box, press to open it, double
+  press to go back.
+  - **A column** lists its cards (with tasks done, e.g. 1/2, and due date).
+    Press one to open it.
+  - **A card** shows its column, due date, tags and notes, then what you can
+    do: **▶ Move to** the next column (listed first), the other columns, and
+    its tasks (press one to tick it off, or put it back). A moved card lands
+    on top of its new column and the board shows where it went.
+  - **The strip** opens the plain to-do list: overdue first, then today,
+    coming up, no date; starred first; ones finished today at the bottom.
+    Press one for its details, press again to tick it off.
+  It comes from the EDITH Mac mini at home over Tailscale (`edith-agent`
+  bridge: `/app/board`, `/app/projects/move`, `/app/todos`), so Tailscale has
+  to be on. A Mac that's not updated yet says "update EDITH on the Mac" in
+  the columns; the to-do list strip still works.
 - **"Show me…"**: while this app is open, "Hey Even, show my to-dos" (or the
   appointments, tickets, dashboard, or "Austin Smith's spec sheet") switches
   the glasses there within a few seconds. Even doesn't let an agent open an
@@ -118,9 +170,9 @@ allow inbound TCP 5173 on the Private profile if the phone can't connect.
 
 ```bash
 evenhub login
-npm run pack                     # builds proshop.ehpk
-evenhub create proshop.ehpk --name "Pro Shop" --tagline "Jarvis on your glasses"   # first time
-evenhub upload proshop.ehpk -m "What changed"                                       # after that
+npm run pack                     # builds edith.ehpk
+evenhub create edith.ehpk --name "EDITH" --tagline "Your apps on your glasses"   # first time
+evenhub upload edith.ehpk -m "What changed"                                      # after that (same package id as Pro Shop, so it updates it)
 ```
 
 Then promote the build to Beta and add yourself as a tester (see the Even Hub

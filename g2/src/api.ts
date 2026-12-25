@@ -3,8 +3,10 @@
 // and does all the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBowlers, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoAppointments, demoBoard, demoBowlers, demoHub, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
+import type { HubInfo } from "./hub";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
 
 export const SUPABASE_URL = "https://ngghyuvykqqklztvvmld.supabase.co";
@@ -119,6 +121,23 @@ export async function setTodoDone(e: Edith, id: number, done: boolean): Promise<
   await edith(e, "/app/todos/done", { id, done });
 }
 
+// Punchlist's board: projects by column, with their tasks.
+export async function loadBoard(e: Edith): Promise<Board> {
+  if (isDemo()) return demoBoard(new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
+  try {
+    const out = await edith<Board>(e, "/app/board");
+    return { projects: out.projects || [], tasks: out.tasks || [] };
+  } catch (err) {
+    // A Mac that hasn't picked up the board yet answers "No such app endpoint".
+    throw /No such app endpoint/.test((err as Error).message) ? new Error("update EDITH on the Mac") : err;
+  }
+}
+
+export async function moveCard(e: Edith, id: number, status: Status): Promise<void> {
+  if (isDemo()) return;
+  await edith(e, "/app/projects/move", { id, status });
+}
+
 export async function screenWish(e: Edith): Promise<ScreenWish> {
   if (isDemo()) return { screen: null };
   return edith<ScreenWish>(e, "/app/screen");
@@ -137,4 +156,12 @@ export async function ask(e: Edith, text: string, location: Place): Promise<{ sa
   if (isDemo()) return { say: "Done: plug thumb on Sample Bowler's Storm NU Blue.", done: true };
   // The bridge itself answers within 22 seconds ("On it", with the rest sent to the phone).
   return edith(e, "/app/ask", { text, location }, 35000);
+}
+
+// The hub's home screen: API credits left, the weather where the phone is,
+// and how many to-dos are open. The Mac holds the Anthropic admin key.
+export async function loadHub(e: Edith, where?: { lat: number; lon: number } | null): Promise<HubInfo> {
+  if (isDemo()) return demoHub();
+  const q = where ? `?lat=${where.lat.toFixed(2)}&lon=${where.lon.toFixed(2)}` : "";
+  return edith<HubInfo>(e, `/app/hub${q}`, undefined, 20000);
 }

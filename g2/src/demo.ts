@@ -6,6 +6,8 @@ import { addDays } from "./shop";
 import type { SpecBowler } from "./api";
 import type { SpecSheet } from "./spec";
 import type { Todo } from "./todo";
+import type { Board, Card, Status } from "./board";
+import type { HubInfo } from "./hub";
 
 export const isDemo = () => typeof location !== "undefined" && /[?&]demo\b/.test(location.search);
 
@@ -78,4 +80,36 @@ export function demoTodos(today: string): Todo[] {
     t(4, "Renew the website domain", null),
     t(5, "Restock grips", today, { done: true }),
   ];
+}
+
+// A made-up board, about as full as a real one.
+export function demoBoard(today: string): Board {
+  let n = 100;
+  const task = (title: string, project: string, done = false): Todo =>
+    ({ id: n++, uid: `t${n}`, title, notes: "", due: null, time: null, important: false, tags: [], project, done });
+  const card = (id: number, title: string, status: Status, o: Partial<Card> = {}): Card =>
+    ({ id, uid: `p${id}`, title, notes: "", due: null, status, tags: [], tasks: [], ...o });
+  return {
+    projects: [
+      card(1, "Glasses to-do board", "backlog"),
+      card(2, "Lane machine service", "backlog", { tags: ["shop"] }),
+      card(3, "Shop website refresh", "todo", { due: addDays(today, 4), tasks: [task("Add a search box", "Shop website refresh"), task("New photos", "Shop website refresh", true)] }),
+      card(4, "Helpdesk project", "todo", { tags: ["work"] }),
+      card(5, "Swap the front PC's SSD", "todo"),
+      card(6, "League night signup app", "todo", { notes: "Sheet for the winter league, text reminders" }),
+      card(7, "Pro shop sign", "todo"),
+      card(8, "Clean the garage", "doing", { tasks: [task("Shoes and bags", "Clean the garage"), task("Throw out the trash", "Clean the garage")] }),
+      card(9, "Ball inventory count", "done"),
+    ],
+    tasks: [],
+  };
+}
+
+export function demoHub(): HubInfo {
+  return {
+    credits: { ready: true, left: 31.42, topUp: 50, since: "2026-12-01", spentSince: 18.58, spentMonth: 18.58,
+      asOf: new Date(Date.now() - 5 * 3600_000).toISOString() },
+    weather: { temp: 34, sky: "Cloudy", high: 38, low: 27, rain: 30 },
+    todosOpen: 5,
+  };
 }
