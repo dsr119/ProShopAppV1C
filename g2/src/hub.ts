@@ -35,7 +35,7 @@ export const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFract
 
 /** Two rows of four circles, left to right, top row first. Change the order or the apps here. */
 export function hubGrid(p: { shop: string; shopToday: number | null; work: string; workMine: number | null;
-  todosOpen: number | null; hasEdith: boolean }): HubApp[] {
+  todosOpen: number | null; hasEdith: boolean; textsUnread?: number | null }): HubApp[] {
   const n = (x: number | null) => (x ? String(x) : "");
   return [
     { id: "shop", name: "Pro Shop", label: "Pro Shop", badge: n(p.shopToday), detail: p.shop },
@@ -44,7 +44,8 @@ export function hubGrid(p: { shop: string; shopToday: number | null; work: strin
       detail: !p.hasEdith ? "set code on phone" : p.todosOpen == null ? "" : `${p.todosOpen} open` },
     { id: "spec", name: "Spec sheets", label: "Specs", badge: "", detail: "say a bowler's name" },
     { id: "edith", name: "Talk to EDITH", label: "EDITH", badge: "", detail: "or hold anywhere" },
-    { id: "texts", name: "Texts", label: "Texts", badge: "", detail: "coming soon", soon: true },
+    { id: "texts", name: "Texts", label: "Texts", badge: p.hasEdith ? n(p.textsUnread ?? null) : "",
+      detail: !p.hasEdith ? "set code on phone" : p.textsUnread ? `${p.textsUnread} unread` : "" },
     { id: "email", name: "Email", label: "Email", badge: "", detail: "coming soon", soon: true },
     { id: "calendar", name: "Calendar", label: "Calendar", badge: "", detail: "coming soon", soon: true },
   ];

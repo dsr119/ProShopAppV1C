@@ -6,6 +6,12 @@
 //             Press one to go in; double press inside an app comes back here.
 //             Double press on the hub exits. Hold anywhere: talk to EDITH.
 //   Work Tickets  the IU19 helpdesk tickets (see work/app.ts).
+//   Texts     Doug's latest iMessage conversations, from the Mac mini (see
+//             texts.ts). Press one to read it; below it, three replies EDITH
+//             thought of, "Say my own reply", fresh ideas, the whole
+//             conversation. Pick a reply (or hold and say one) and the exact
+//             words show with who they go to: press to send, double to drop.
+//             Nothing goes out without that press.
 //
 // Pro Shop:
 //   Dashboard the time, today's appointments, open tickets. Below them:
@@ -53,12 +59,14 @@ import {
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
 import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, loadTodos,
-  moveCard, screenWish, setTodoDone,
+  moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { PhraseCatcher, wakeSplit } from "./listen";
 import { hubGrid, moveSel, statusBox, timeBox, type HubApp, type HubInfo } from "./hub";
 import { TILE_H, TILE_W, tileBytes } from "./icons";
+import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
+  type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
@@ -85,7 +93,7 @@ const WHERE_EVERY_MS = 30 * 60000;    // the phone's location, for the weather
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
 type Page = "hub" | "work" | "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo"
-  | "board" | "column" | "card";
+  | "board" | "column" | "card" | "texts" | "chat" | "textsend";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
 
@@ -146,6 +154,18 @@ const app = {
   cards: [] as Card[],           // the column on screen
   card: null as Card | null,     // the card open on the "card" page
   actions: [] as CardAction[],
+  // texts, from the Mac's copy of Messages
+  chats: null as Chat[] | null,
+  chatsError: "",
+  convo: null as Conversation | null,   // the conversation open on the "chat" page
+  replies: null as string[] | null,    // EDITH's three ideas; null while she thinks
+  repliesError: "",
+  replyActs: [] as ReplyAction[],
+  convoGen: 0,                   // bumps on every open, so a late answer for another conversation is dropped
+  dictating: false,              // the recording is Doug's own reply, not a question for EDITH
+  sendStep: "ready" as SendStep,
+  draft: { token: "", name: "", text: "" },
+  sendNote: "",
   lastWish: "",                  // the last "show me…" already acted on
   navShown: "",                  // the to-do line on the dashboard as last drawn
   // sleep: a blank page after a while with no touch
@@ -207,7 +227,7 @@ function currentApps(): HubApp[] {
   const todosOpen = app.todos ? app.todos.filter((t) => !t.done).length : app.hub?.todosOpen ?? null;
   const w = work.summary();
   return hubGrid({ shop, shopToday: shopToday_, work: w, workMine: Number(/^(\d+) mine/.exec(w)?.[1] ?? 0) || null,
-    todosOpen, hasEdith: hasEdith() });
+    todosOpen, hasEdith: hasEdith(), textsUnread: unreadChats(app.chats) });
 }
 
 const hubTime = () => timeBox(clock(), longDate(shopToday()), app.hubApps[app.hubSel]);
@@ -267,6 +287,7 @@ async function redrawHub() {
 
 async function loadHubData() {
   if (!hasEdith()) return;
+  loadChatsData(false).then(() => redrawHub()).catch(() => {});
   try {
     app.hub = await loadHub(edith(), app.where);
     app.hubError = "";
@@ -293,6 +314,7 @@ async function openApp(id: HubApp["id"]) {
   if (id === "shop") return show("dash");
   if (id === "work") return openWork();
   if (id === "todo") return openTodos();
+  if (id === "texts") return openTexts();
   await show("voice");
   newConversationIfDone();
   if (id === "spec") app.wantSpecName = true;
@@ -480,6 +502,9 @@ function pageLayout(page: Page): Layout | null {
     case "column": return columnPage();
     case "card": return app.card ? cardPage() : boardPage();
     case "work": return work.layout() as Layout | null;
+    case "texts": return textsPage();
+    case "chat": return app.convo ? chatPage() : textsPage();
+    case "textsend": return textSendPage();
     default: return null;
   }
 }
@@ -734,6 +759,192 @@ async function toggleTodo() {
   return show("todos");
 }
 
+
+// ---------------------------------------------------------------------------
+// Texts
+// ---------------------------------------------------------------------------
+
+function textsPage() {
+  const rows = !hasEdith() ? ["Set the glasses code on your phone"]
+    : app.chats ? (app.chats.length ? app.chats.map((c) => chatLabel(c)) : ["No texts in the last 30 days"])
+    : [app.chatsError ? `Couldn't load: ${app.chatsError}` : "Loading…"];
+  return {
+    containerTotalNum: 2,
+    textObject: [text(1, "title", 0, 32, chatsTitle(app.chats), 0, { textColor: 3 })],
+    listObject: [{
+      xPosition: 0, yPosition: 32, width: W, height: H - 32,
+      containerID: 2, containerName: "list", isEventCapture: 1,
+      itemContainer: { itemCount: rows.length, itemName: rows.map(fitItem), isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+// The conversation on top, newest at the bottom; the replies to scroll through below.
+function chatPage() {
+  const c = app.convo!;
+  app.replyActs = replyActions(c, app.replies, app.repliesError);
+  const items = app.replyActs.map((a) => a.label);
+  return {
+    containerTotalNum: 2,
+    textObject: [box(1, "convo", 0, 0, W, 156, `${c.name}${c.stale ? " (Mac behind)" : ""}\n${convoText(c, 230)}`, { paddingLength: 5 })],
+    listObject: [{
+      xPosition: 0, yPosition: 160, width: W, height: H - 160,
+      containerID: 2, containerName: "replies", isEventCapture: 1,
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+const sendContent = () => fitPage(sendText(app.sendStep, app.draft.name || app.convo?.name || "", app.draft.text, app.sendNote, app.holdToTalk));
+
+function textSendPage() {
+  return { containerTotalNum: 1, textObject: [text(7, "send", 0, H, sendContent(), 1)], menuObject: menu() };
+}
+
+async function refreshSend(step?: SendStep) {
+  if (step) app.sendStep = step;
+  if (!app.bridge) return;
+  if (app.page !== "textsend") return show("textsend");
+  await app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendContent() } as never);
+}
+
+async function loadChatsData(redraw = true) {
+  if (!hasEdith()) { app.chats = null; return; }
+  try {
+    app.chats = await loadChats(edith());
+    app.chatsError = "";
+  } catch (err) {
+    app.chatsError = (err as Error).message;
+    console.warn("Texts:", app.chatsError);
+  }
+  if (redraw && !app.asleep && app.page === "texts") await show("texts");
+}
+
+async function openTexts() {
+  await show("texts");
+  await loadChatsData();
+}
+
+async function openChat(c: Chat) {
+  const gen = ++app.convoGen;
+  app.convo = { id: c.id, name: c.name, group: c.group, canReply: c.canReply, texts: [c.last] };
+  app.replies = c.canReply ? null : [];
+  app.repliesError = "";
+  await show("chat");
+  const still = () => gen === app.convoGen && (app.page === "chat" || app.page === "textsend");
+  const full = loadChat(edith(), c.id).then(async (convo) => {
+    if (gen !== app.convoGen) return;
+    app.convo = convo;
+    if (still() && app.page === "chat" && !app.asleep) await show("chat");
+  }, (err) => console.warn("Conversation:", (err as Error).message));
+  if (c.canReply) await Promise.all([full, ideas(gen)]);
+  else await full;
+}
+
+async function ideas(gen = app.convoGen) {
+  const c = app.convo;
+  if (!c) return;
+  try {
+    const r = await suggestReplies(edith(), c.id);
+    if (gen !== app.convoGen) return;
+    app.replies = r;
+    app.repliesError = "";
+  } catch (err) {
+    if (gen !== app.convoGen) return;
+    app.replies = [];
+    app.repliesError = (err as Error).message;
+  }
+  if (app.page === "chat" && !app.asleep) await show("chat");
+}
+
+// Picked or said: get it ready on the Mac (nothing is sent), then wait for the press.
+async function readyReply(words: string) {
+  const c = app.convo;
+  if (!c) return show("texts");
+  app.draft = { token: "", name: c.name, text: words.replace(/\s+/g, " ").trim() };
+  app.sendNote = "";
+  await refreshSend("drafting");
+  try {
+    const d = await draftReply(edith(), c.id, app.draft.text);
+    app.draft = { token: d.token, name: d.name, text: d.text };
+    await refreshSend("ready");
+  } catch (err) {
+    app.sendNote = (err as Error).message;
+    await refreshSend("error");
+  }
+}
+
+async function sendDraft() {
+  if (!app.draft.token) return;
+  const token = app.draft.token;
+  app.draft = { ...app.draft, token: "" };   // one press, one text
+  await refreshSend("sending");
+  try {
+    await sendReply(edith(), token);
+  } catch (err) {
+    app.sendNote = (err as Error).message;
+    return refreshSend("error");
+  }
+  await refreshSend("sent");
+  const gen = app.convoGen;
+  setTimeout(() => {
+    if (app.page !== "textsend" || app.sendStep !== "sent" || gen !== app.convoGen || !app.convo) return;
+    const c = app.convo;
+    // Back to the conversation, with the reply in it; fresh ideas for what comes next.
+    app.convo = { ...c, texts: [...c.texts, { me: true, from: "Me", text: app.draft.text, at: new Date().toISOString() }] };
+    app.replies = null;
+    show("chat").then(() => Promise.all([
+      // (Demo mode sends nothing, so its made-up conversation wouldn't have the reply.)
+      isDemo() ? null : loadChat(edith(), c.id).then((cv) => { if (gen === app.convoGen) app.convo = cv; }).catch(() => {}),
+      loadChatsData(false),
+    ])).then(() => ideas(gen)).catch((err) => console.warn("Texts:", err));
+  }, isDemo() ? 1500 : 2500);
+}
+
+// Doug's own words: the same hold (or press) to talk, but they become the reply.
+async function startDictation(holdToTalk: boolean) {
+  if (!app.bridge || app.recording || !app.convo?.canReply) return;
+  app.dictating = true;
+  app.recording = true;
+  app.holdToTalk = holdToTalk;
+  app.chunks = [];
+  app.bytes = 0;
+  app.draft = { token: "", name: app.convo.name, text: "" };
+  await refreshSend("listening");
+  if (!app.handsFree) await app.bridge.audioControl(true, AudioInputSource.Glasses);
+}
+
+async function stopDictation() {
+  app.recording = false;
+  app.dictating = false;
+  if (!app.handsFree) await app.bridge?.audioControl(false);
+  app.catcher.reset();
+  if (app.bytes < 8000 && !isDemo()) return show("chat");   // a slip, not speech
+  await refreshSend("hearing");
+  try {
+    const out = isDemo() ? { heard: "Sounds good, see you at 6" } : await transcribe(edith(), toBase64(app.chunks));
+    const w = wakeSplit(out.heard || "");
+    const words = (w.woke ? w.rest : out.heard || "").trim();
+    app.chunks = [];
+    if (!words) { app.sendNote = "I didn't catch that."; return refreshSend("error"); }
+    return readyReply(words);
+  } catch (err) {
+    app.chunks = [];
+    app.sendNote = `Couldn't reach EDITH: ${(err as Error).message}`;
+    return refreshSend("error");
+  }
+}
+
+async function onChatAction(a: ReplyAction | undefined) {
+  if (!a || !app.convo) return;
+  if (a.reply) return readyReply(a.reply);
+  if (a.say) return startDictation(false);
+  if (a.more) { app.replies = null; await show("chat"); return ideas(); }
+  if (a.all) { app.detail = convoAll(app.convo); return show("detail"); }
+}
+
 // ---------------------------------------------------------------------------
 // Sleep: the SDK can't switch the display off, but a page with nothing on
 // it lights no pixels, which looks (and saves power) the same.
@@ -741,7 +952,8 @@ async function toggleTodo() {
 
 // Mid-conversation or mid-recording never counts as idle.
 const busyNow = () => app.recording || app.busy || app.countdown > 0 || (app.page === "work" && work.busy())
-  || (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step));
+  || (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step))
+  || (app.page === "textsend" && ["listening", "hearing", "drafting", "sending"].includes(app.sendStep));
 
 function armSleep() {
   if (app.sleepTimer) clearTimeout(app.sleepTimer);
@@ -755,8 +967,8 @@ async function goToSleep() {
   if (busyNow()) return armSleep();
   clearHomeTimer();
   // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
-  if (app.page === "voice" || app.page === "detail" || app.page === "todo" || app.page === "card") {
-    app.page = app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.root;
+  if (app.page === "voice" || app.page === "detail" || app.page === "todo" || app.page === "card" || app.page === "textsend") {
+    app.page = app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.page === "textsend" ? "chat" : app.root;
   }
   if (app.page === "work") work.settle();
   app.asleep = true;
@@ -770,7 +982,7 @@ async function goToSleep() {
 // "Hey Even, show my to-dos": EDITH can't open this app, but while it's open
 // it asks the Mac every few seconds whether EDITH wants a screen up.
 async function checkWish() {
-  if (!hasEdith() || app.recording || app.busy || app.countdown > 0) return;
+  if (!hasEdith() || app.recording || app.busy || app.countdown > 0 || app.page === "textsend") return;
   if (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step)) return;
   let wish;
   try { wish = newWish(await screenWish(edith()), app.lastWish); } catch { return; }
@@ -819,6 +1031,7 @@ async function startRecording(holdToTalk: boolean) {
 
 async function stopRecording() {
   if (!app.bridge || !app.recording) return;
+  if (app.dictating) return stopDictation();
   app.recording = false;
   if (!app.handsFree) await app.bridge.audioControl(false);
   app.catcher.reset();
@@ -1088,7 +1301,12 @@ async function onMenu(id: number) {
     await show("voice");
     return startRecording(false);
   }
-  if (id === 2) { loadHubData(); if (app.page === "hub") work.load(false); return loadData(); }
+  if (id === 2) {
+    loadHubData(); if (app.page === "hub") work.load(false);
+    if (app.page === "texts") return loadChatsData();
+    if (app.page === "chat" && app.convo) { const c = app.chats?.find((x) => x.id === app.convo!.id); if (c) return openChat(c); }
+    return loadData();
+  }
   if (id === 3) {
     app.place = PLACES[(PLACES.indexOf(app.place) + 1) % PLACES.length];
     await app.bridge?.setLocalStorage("place", app.place);
@@ -1126,6 +1344,11 @@ async function onEvent(ev: EvenHubEvent) {
     return work.onGesture(g as WorkGesture, ev.listEvent?.currentSelectItemIndex ?? 0);
   }
 
+  // In a conversation, holding is saying your own reply.
+  if (g === "hold" && (app.page === "chat" || (app.page === "textsend" && ["ready", "error"].includes(app.sendStep)))) {
+    return startDictation(true);
+  }
+  if (g === "hold" && app.page === "textsend") return;
   if (g === "hold") {
     if (app.page !== "voice") await show("voice");
     return startRecording(true);
@@ -1197,6 +1420,28 @@ async function onEvent(ev: EvenHubEvent) {
   if (app.page === "todo") {
     if (g === "double") return show("todos");
     if (g === "press") return toggleTodo();
+    return;
+  }
+  if (app.page === "texts") {
+    if (g === "double") return show("hub");
+    if (g !== "press") return;
+    const c = app.chats?.[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    if (c) return openChat(c);
+    if (hasEdith()) return loadChatsData();   // "Couldn't load": press to retry
+    return;
+  }
+  if (app.page === "chat") {
+    if (g === "double") { app.convoGen++; app.convo = null; await show("texts"); return loadChatsData(); }
+    if (g === "press") return onChatAction(app.replyActs[ev.listEvent?.currentSelectItemIndex ?? 0]);
+    return;
+  }
+  if (app.page === "textsend") {
+    if (app.sendStep === "ready") {
+      if (g === "press") return sendDraft();
+      if (g === "double") return show("chat");
+      return;
+    }
+    if (app.sendStep === "error" || app.sendStep === "sent") return g === "press" || g === "double" ? show("chat") : undefined;
     return;
   }
   if (app.page === "spec") return onSpecGesture(g);

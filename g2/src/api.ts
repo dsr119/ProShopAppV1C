@@ -3,7 +3,8 @@
 // and does all the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBoard, demoBowlers, demoHub, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoReplies, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import type { Chat, Conversation } from "./texts";
 import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
 import type { HubInfo } from "./hub";
@@ -164,4 +165,38 @@ export async function loadHub(e: Edith, where?: { lat: number; lon: number } | n
   if (isDemo()) return demoHub();
   const q = where ? `?lat=${where.lat.toFixed(2)}&lon=${where.lon.toFixed(2)}` : "";
   return edith<HubInfo>(e, `/app/hub${q}`, undefined, 20000);
+}
+
+// ---------------------------------------------------------------------------
+// Texts: iMessage on the Mac. Sending is two steps: draft (shows exactly what
+// would go out, gives a one-time token) and send (only that token, once).
+// ---------------------------------------------------------------------------
+
+export async function loadChats(e: Edith): Promise<Chat[]> {
+  if (isDemo()) return demoChats();
+  try {
+    return (await edith<{ chats: Chat[] }>(e, "/app/texts")).chats || [];
+  } catch (err) {
+    throw /No such app endpoint/.test((err as Error).message) ? new Error("update EDITH on the Mac") : err;
+  }
+}
+
+export async function loadChat(e: Edith, id: string): Promise<Conversation> {
+  if (isDemo()) return demoChat(id);
+  return edith<Conversation>(e, `/app/texts/chat?id=${encodeURIComponent(id)}`);
+}
+
+export async function suggestReplies(e: Edith, id: string): Promise<string[]> {
+  if (isDemo()) return demoReplies(id);
+  return (await edith<{ replies: string[] }>(e, "/app/texts/suggest", { id }, 30000)).replies || [];
+}
+
+export async function draftReply(e: Edith, id: string, text: string): Promise<{ token: string; name: string; text: string }> {
+  if (isDemo()) return { token: "demo", name: demoChat(id).name, text: text.replace(/\s+/g, " ").trim() };
+  return edith(e, "/app/texts/draft", { id, text });
+}
+
+export async function sendReply(e: Edith, token: string): Promise<void> {
+  if (isDemo()) return;
+  await edith(e, "/app/texts/send", { token }, 130000);   // the first send, macOS may wait for a click on the Mac
 }

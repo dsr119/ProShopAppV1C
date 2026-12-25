@@ -8,6 +8,7 @@ import type { SpecSheet } from "./spec";
 import type { Todo } from "./todo";
 import type { Board, Card, Status } from "./board";
 import type { HubInfo } from "./hub";
+import type { Chat, ChatText, Conversation } from "./texts";
 
 export const isDemo = () => typeof location !== "undefined" && /[?&]demo\b/.test(location.search);
 
@@ -112,4 +113,39 @@ export function demoHub(): HubInfo {
     weather: { temp: 34, sky: "Cloudy", high: 38, low: 27, rain: 30 },
     todosOpen: 5,
   };
+}
+
+// Made-up texts. Sending in demo mode goes nowhere.
+const minsAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+const DEMO_CONVOS: Conversation[] = [
+  { id: "n:Sample Bowler", name: "Sample Bowler", group: false, canReply: true, texts: [
+    { me: false, from: "Sample Bowler", text: "Hey is my Phaze drilled yet?", at: minsAgo(190) },
+    { me: true, from: "Me", text: "Drilling it this afternoon", at: minsAgo(180) },
+    { me: false, from: "Sample Bowler", text: "Awesome. Can I pick it up tonight around 6?", at: minsAgo(4) },
+  ] },
+  { id: "n:Test Customer", name: "Test Customer", group: false, canReply: true, texts: [
+    { me: false, from: "Test Customer", text: "Thanks for squeezing me in today", at: minsAgo(60 * 26) },
+  ] },
+  { id: "g1", name: "League Night", group: true, canReply: false, texts: [
+    { me: false, from: "Another Bowler", text: "Who's bringing the scoresheets?", at: minsAgo(80) },
+    { me: true, from: "Me", text: "I've got them", at: minsAgo(70) },
+  ] },
+];
+
+export function demoChats(): Chat[] {
+  return DEMO_CONVOS.map((c) => {
+    const last = c.texts.at(-1) as ChatText;
+    return { id: c.id, name: c.name, group: c.group, canReply: c.canReply, unread: c.id === "n:Sample Bowler" ? 1 : 0, last };
+  }).sort((a, b) => b.last.at.localeCompare(a.last.at));
+}
+
+export function demoChat(id: string): Conversation {
+  return DEMO_CONVOS.find((c) => c.id === id) || DEMO_CONVOS[0];
+}
+
+export async function demoReplies(id: string): Promise<string[]> {
+  await new Promise((r) => setTimeout(r, 1200));
+  return id === "n:Sample Bowler"
+    ? ["Yep, it'll be ready by 6", "Can you make it 7 instead?", "I'll text you when it's done"]
+    : ["Anytime!", "Glad we could fit you in", "See you next week"];
 }
