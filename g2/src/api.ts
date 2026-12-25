@@ -1,14 +1,16 @@
-// Network: the shop database and spec sheets (read-only, with the publishable
-// keys their web apps ship), and EDITH on the Mac mini, which hears, answers
-// and does all the writing.
+// Network: the shop database and spec sheets (with the publishable keys their
+// web apps ship; the shop database is only read, a spec sheet is saved only
+// after the change is pressed to confirm), and EDITH on the Mac mini, which
+// hears, answers and does the rest of the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoReplies, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
 import type { Chat, Conversation } from "./texts";
 import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
 import type { HubInfo } from "./hub";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
+import { snapshotPayload } from "./spec-edit";
 
 export const SUPABASE_URL = "https://ngghyuvykqqklztvvmld.supabase.co";
 const SUPABASE_KEY = "sb_publishable_X-ZHYha1P8FPVL2rvAk-bA_CdXD8g-g";
@@ -39,7 +41,8 @@ export async function loadTickets(): Promise<Ticket[]> {
 // ---------------------------------------------------------------------------
 // Spec sheets: read-only from ProshopSpeccy, its own Supabase project. Its
 // shop is in open-link mode, so the publishable key its web app ships (in the
-// GitHub Pages build) can read sheets; nothing here can change one.
+// GitHub Pages build) can read sheets, and save a change the same way its web
+// app does: save_fit_revision, which adds a revision and keeps the old ones.
 // ---------------------------------------------------------------------------
 
 export const SPECCY_URL = "https://bkvijjqhyiyfkuavmerh.supabase.co";
@@ -51,8 +54,19 @@ async function speccy<T>(path: string, body?: unknown): Promise<T> {
     headers: { apikey: SPECCY_KEY, Authorization: `Bearer ${SPECCY_KEY}`, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`Spec sheets said ${res.status}`);
+  if (!res.ok) {
+    let msg = "";
+    try { msg = ((await res.json()) as { message?: string }).message ?? ""; } catch { /* not JSON */ }
+    throw new SpeccyError(res.status, msg);
+  }
   return res.json();
+}
+
+export class SpeccyError extends Error {
+  constructor(readonly status: number, readonly detail: string) {
+    super(status === 409 ? "Someone changed this sheet since it was opened"
+      : detail && status < 500 ? detail : `Spec sheets said ${status}`);
+  }
 }
 
 export interface SpecBowler {
@@ -72,14 +86,32 @@ export async function findBowlers(query: string): Promise<SpecBowler[]> {
 /** A bowler's current digital sheet, or null when there isn't one. */
 export async function loadSpecSheet(bowler: SpecBowler): Promise<SpecSheet | null> {
   if (isDemo()) return demoSheet(bowler);
-  const fits = await speccy<Array<{ current_revision_id: string | null }>>(
-    `fits?select=current_revision_id&customer_id=eq.${bowler.id}&is_primary=eq.true&limit=1`);
+  const fits = await speccy<Array<{ current_revision_id: string | null; lock_version: number }>>(
+    `fits?select=current_revision_id,lock_version&customer_id=eq.${bowler.id}&is_primary=eq.true&limit=1`);
   const rev = fits[0]?.current_revision_id;
   if (!rev) return null;
   const rows = await speccy<Array<{ snapshot: Snapshot; created_at: string }>>(
     `fit_revisions?select=snapshot,created_at&id=eq.${rev}&limit=1`);
   if (!rows[0]) return null;
-  return { name: bowler.name, snapshot: upgradeSnapshot(rows[0].snapshot), saved: rows[0].created_at.slice(0, 10) };
+  return { name: bowler.name, snapshot: upgradeSnapshot(rows[0].snapshot), saved: rows[0].created_at.slice(0, 10),
+    customerId: bowler.id, lockVersion: fits[0].lock_version };
+}
+
+/**
+ * Saves a changed sheet as a new revision through ProshopSpeccy's
+ * save_fit_revision (the old revision stays in its history). Refused with a
+ * 409 if the sheet was changed somewhere else since it was loaded.
+ */
+export async function saveSpecSheet(sheet: SpecSheet, snapshot: Snapshot, note: string): Promise<{ created: boolean; lockVersion: number }> {
+  if (isDemo()) return demoSaveSheet(sheet, snapshot);
+  if (!sheet.customerId || sheet.lockVersion == null) throw new Error("Reopen the sheet and try again");
+  const res = await speccy<{ created: boolean; lock_version: number }>("rpc/save_fit_revision", {
+    p_customer_id: sheet.customerId,
+    p_expected_lock_version: sheet.lockVersion,
+    p_snapshot: snapshotPayload(snapshot),
+    p_change_note: note.slice(0, 500),
+  });
+  return { created: res.created, lockVersion: res.lock_version };
 }
 
 // ---------------------------------------------------------------------------
@@ -147,9 +179,15 @@ export async function screenWish(e: Edith): Promise<ScreenWish> {
 // Voice. Step 1: Whisper on the Mac turns the audio into words, nothing done
 // yet. Step 2: the confirmed words go to OpenClaw, the agent behind "Hey
 // Even", which keeps track of the conversation itself.
+let demoHolds = 0;
+
 export async function transcribe(e: Edith, audio: string): Promise<{ heard?: string }> {
-  if (isDemo()) return { heard: new URLSearchParams(location.search).get("heard")
-    || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
+  if (isDemo()) {
+    // &heard=a|b|c: the first hold hears a, the next b, and so on (the last one repeats).
+    const said = (new URLSearchParams(location.search).get("heard") || "").split("|").filter(Boolean);
+    const heard = said[Math.min(demoHolds++, said.length - 1)];
+    return { heard: heard || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
+  }
   return edith(e, "/app/listen", { audio }, 20000);
 }
 
@@ -199,4 +237,10 @@ export async function draftReply(e: Edith, id: string, text: string): Promise<{ 
 export async function sendReply(e: Edith, token: string): Promise<void> {
   if (isDemo()) return;
   await edith(e, "/app/texts/send", { token }, 130000);   // the first send, macOS may wait for a click on the Mac
+}
+
+/** A copy of the glasses screen for the mirror page on the Mac (only while the mirror is on). */
+export async function sendMirror(e: Edith, shot: unknown): Promise<void> {
+  if (isDemo() || !e.code) return;
+  await edith<{ ok?: boolean }>(e, "/app/mirror", shot, 5000);
 }

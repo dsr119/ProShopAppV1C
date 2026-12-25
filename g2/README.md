@@ -76,8 +76,31 @@ laptop) on your glasses.
      hole size, with the insert type.
 
   **Press** for the next part, **double press** to go back (to the hub, or the dashboard if you came from Pro Shop).
-  No-thumb sheets only have the fingers. Sheets are read-only here. They're
-  looked up directly, not by EDITH, so they don't use Claude at all.
+  No-thumb sheets only have the fingers. They're looked up directly, not by
+  EDITH, so they don't use Claude at all.
+
+  **Changing a number.** Press after the last part for **Change a number**:
+  every span, pitch, hole, grip size, bridge and slug on the sheet with what
+  it says now. Press one for its wheel (the same values as ProshopSpeccy's
+  editor: spans 2 to 6 in 1/32, pitches 0 to 2 in 1/32 with the direction,
+  holes 1/4 to 1 1/4 in 1/64, and so on). **Swipe** to turn it, **press** to
+  see *Was* and *New* side by side, **press again** to save, **double press**
+  to keep turning. Nothing is saved before that last press. The save goes
+  through ProshopSpeccy's own `save_fit_revision`: a new revision with the
+  note "Changed on the glasses: …", the old one kept in its history. If the
+  sheet was changed at the shop since it was opened, the save is refused and
+  the newer sheet is loaded. Text (notes, ovals, brands) isn't changed here.
+
+  **By voice.** With a sheet open, hold and say the change: "change her thumb
+  hole to 31/32", "middle span cut to cut four and fifteen thirty-seconds",
+  "ring lateral pitch 3/8 right". It goes to the same Was / New screen, with
+  the bowler's name, and saves only on the press. Fractions are understood
+  the ways Deepgram writes them ("31, 30 seconds", "31 32nds", "five
+  sixteenths", "47 64ths", "four and a half"). The part on screen fills in
+  what's left out ("hole" on the thumb part is the thumb hole); a pitch keeps
+  its direction unless you say one. If it isn't clear which number, or the
+  size isn't one ProshopSpeccy takes, EDITH asks, and the answer ("middle")
+  finishes the change. Say just "change the thumb hole" to open its wheel.
 - **Hands-free** (menu → Start hands-free): the mic stays open while the app
   is open. Say "Hey EDITH, make a work order for…". The words show with a 3
   second countdown, then send. Double press stops it, and press sends it right
@@ -123,19 +146,35 @@ laptop) on your glasses.
 - **Phone screen:** the glasses code (the same one as the Even app's custom agent), the house, and
   the Mac mini's address (already filled in). Fill them in once.
 
+## Mirror on your computer
+
+Phone settings > **Mirror the glasses to my computer**, then Save. While it's
+on, every screen the app sends the glasses is also sent (after the glasses
+have it, so they're never slowed) to the Mac mini, and
+`http://100.125.75.56:8790/mirror` on any computer with Tailscale redraws it
+live. The page asks once for the glasses code. The Mac keeps only the newest
+screen, in memory, and forgets it after 10 minutes or when the mirror is
+switched off. Code: `src/mirror.ts` here, `src/mirror.mjs` in edith-agent.
+
+Lists move their highlight on the glasses without telling the app, so the
+mirror's highlight catches up on the next press; text that scrolls inside its
+box is shown from the top. Pages from the Even system itself (its menu, its
+exit dialog, notifications) aren't drawn by this app and don't show.
+
 ## How it fits together
 
 ```
 G2 mic → phone (this app) → EDITH Mac mini (Tailscale): Whisper turns the audio into words
        → you confirm on the glasses → OpenClaw on the Mac does it, says what it did
 Home list ← Supabase REST, read-only, with the web app's publishable key
-Spec sheets ← ProshopSpeccy's Supabase REST, read-only, with its publishable key
+Spec sheets ← ProshopSpeccy's Supabase REST with its publishable key; changes → its save_fit_revision
 ```
 
 Spec sheets only load while the Pro Shop in ProshopSpeccy is in open-link
 mode (`shops.open_access`), the same setting that lets its web app work
-without signing in. Turn that off and the glasses get "Couldn't reach the
-spec sheets".
+without signing in (saves made that way show as "Shared link" in its
+history). Turn that off and the glasses get "Couldn't reach the spec
+sheets".
 
 The app holds no secret of its own: the glasses code is typed on the phone and
 kept in the Even app's storage for this app. For shop work OpenClaw calls the

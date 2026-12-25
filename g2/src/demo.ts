@@ -1,6 +1,7 @@
 // Made-up rows for trying the app in the simulator without the shop's data:
 // open http://localhost:5173/?demo
-// Add &heard=pull+up+the+spec+sheet+for+sample to make "what EDITH heard" that.
+// Add &heard=pull+up+the+spec+sheet+for+sample to make "what EDITH heard" that
+// (several, split by |, are heard one per hold).
 import type { Appointment, Ticket } from "./shop";
 import { addDays } from "./shop";
 import type { SpecBowler } from "./api";
@@ -46,9 +47,27 @@ export function demoBowlers(query: string): SpecBowler[] {
 
 const n = (entered: string, dir?: string) => ({ entered, ...(dir ? { dir } : {}) });
 
+// Changes saved in demo mode stay until the app is closed; nothing leaves the phone.
+const demoSaved = new Map<string, { snapshot: SpecSheet["snapshot"]; lockVersion: number }>();
+
+export function demoSaveSheet(sheet: SpecSheet, snapshot: SpecSheet["snapshot"]): { created: boolean; lockVersion: number } {
+  const id = sheet.customerId ?? "";
+  const lockVersion = (sheet.lockVersion ?? 0) + 1;
+  demoSaved.set(id, { snapshot, lockVersion });
+  return { created: true, lockVersion };
+}
+
 export function demoSheet(b: SpecBowler): SpecSheet {
+  const saved = demoSaved.get(b.id);
+  if (saved) return { ...demoSheetAsMade(b), snapshot: saved.snapshot, lockVersion: saved.lockVersion, saved: new Date().toISOString().slice(0, 10) };
+  return demoSheetAsMade(b);
+}
+
+function demoSheetAsMade(b: SpecBowler): SpecSheet {
   const lefty = b.id === "s2";
   return {
+    customerId: b.id,
+    lockVersion: 1,
     name: b.name,
     saved: b.last_spec_at,
     snapshot: {
