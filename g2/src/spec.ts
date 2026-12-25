@@ -30,6 +30,9 @@ export interface SpecSheet {
   snapshot: Snapshot;
   /** When the sheet was last saved, YYYY-MM-DD. */
   saved?: string | null;
+  /** For saving a change: the bowler, and the fit's version when it was loaded. */
+  customerId?: string;
+  lockVersion?: number;
 }
 
 // ---------------------------------------------------------------------------

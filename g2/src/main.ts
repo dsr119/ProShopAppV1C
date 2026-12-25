@@ -30,7 +30,11 @@
 //             finds the bowler in ProshopSpeccy and shows the sheet in three
 //             parts: fingers, span, thumb. Press for the next part. On the
 //             span, swipe between Full, Cut to Cut and Cut to Outer (only the
-//             ones measured). Double press goes back.
+//             ones measured). Double press goes back. After the thumb, a
+//             press opens "change a number": pick one, swipe its wheel (the
+//             same values as ProshopSpeccy), press to see old → new, press
+//             again to save. Saving adds a revision in ProshopSpeccy and
+//             keeps the old one; nothing is saved without that last press.
 //   To-do     Doug's board, the same one as Punchlist (see board.ts): the
 //             to-do list strip on top, then Backlog, To Do, Doing and Done
 //             side by side. Swipe to move the bright box, press to open it.
@@ -58,7 +62,7 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, loadTodos,
+import { ask, EDITH_DEFAULT_URL, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
@@ -73,6 +77,8 @@ import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longD
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
   type SpanMode, type SpecPart, type SpecSheet } from "./spec";
+import { applyChange, changeNote, currentLabel, editFields, fieldRow, reviewText, turn, unchanged, wheelFor, wheelStart,
+  wheelText, type EditField, type WheelValue } from "./spec-edit";
 import { newWish, todoNav, todoRows, type Todo, type TodoRow } from "./todo";
 import { boardHead, cardActions, cardLabel, cardsIn, cardText, columnBox, columnOf, columnTitle, firstFocus, focusOfStatus,
   movedLine, moveFocus, stripBox, withMove, type Board, type Card, type CardAction, type Focus, type Status } from "./board";
@@ -93,6 +99,7 @@ const WHERE_EVERY_MS = 30 * 60000;    // the phone's location, for the weather
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
 type Page = "hub" | "work" | "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo"
+  | "specedit" | "specwheel" | "specreview"
   | "board" | "column" | "card" | "texts" | "chat" | "textsend";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
@@ -140,6 +147,14 @@ const app = {
   spec: null as SpecSheet | null,
   specPart: 0,              // index into specParts(spec)
   spanMode: null as SpanMode | null,
+  specBowler: null as SpecBowler | null,
+  // changing a number on the sheet
+  editFields: [] as EditField[],  // the "change a number" list
+  editField: null as EditField | null,
+  wheel: [] as WheelValue[],
+  wheelAt: 0,
+  editStep: "review" as "review" | "same" | "saving" | "saved" | "error",
+  editNote: "",             // what went wrong, or how the save went
   // to-dos, from the EDITH Mac mini
   edithUrl: EDITH_DEFAULT_URL,
   edithCode: "",
@@ -541,6 +556,9 @@ function pageLayout(page: Page): Layout | null {
     case "detail": return detailPage();
     case "spec": return specPage();
     case "pick": return pickPage();
+    case "specedit": return specEditPage();
+    case "specwheel": return specWheelPage();
+    case "specreview": return specReviewPage();
     case "todos": return todosPage();
     case "todo": return todoPage();
     case "board": return boardPage();
@@ -604,8 +622,8 @@ function specHead(): string {
 
 function specHint(): string {
   const parts = specParts(app.spec!.snapshot);
-  const next = parts[(app.specPart + 1) % parts.length];
-  return parts.length > 1 ? `Tap: ${next} ▶ · Double: back` : "Double: back";
+  const last = app.specPart % parts.length === parts.length - 1;
+  return `Tap: ${last ? "change a number" : parts[app.specPart % parts.length + 1]} ▶ · Double: back`;
 }
 
 // The part on screen, laid out like the paper sheet. A line of text is about
@@ -663,6 +681,130 @@ function pickPage() {
     }],
     menuObject: menu(),
   };
+}
+
+// Changing a number: the list of numbers, the wheel, then old → new.
+
+function specEditPage() {
+  const s = app.spec!.snapshot;
+  const items = app.editFields.map((f) => fieldRow(f, s));
+  return {
+    containerTotalNum: 2,
+    textObject: [text(1, "title", 0, 32, `CHANGE A NUMBER · ${app.spec!.name} · double: back`, 0, { textColor: 3 })],
+    listObject: [{
+      xPosition: 0, yPosition: 32, width: W, height: H - 32,
+      containerID: 2, containerName: "list", isEventCapture: 1,
+      itemContainer: { itemCount: items.length, itemName: items.map(fitItem), isItemSelectBorderEn: 1 },
+    }],
+    menuObject: menu(),
+  };
+}
+
+// A line is about 27px: the wheel box holds its five lines, and the hint line
+// that takes the swipes has nothing to scroll.
+function specWheelPage() {
+  const f = app.editField!;
+  return {
+    containerTotalNum: 4,
+    textObject: [
+      plain(1, "head", 0, 0, W, 30, `CHANGE · ${app.spec!.name} · ${f.label}`, { textColor: 3, paddingLength: 1 }),
+      plain(2, "was", 40, 34, 496, 34, `Was  ${currentLabel(f, app.spec!.snapshot)}`),
+      box(3, "wheel", 120, 72, 336, 162, wheelText(app.wheel, app.wheelAt), { paddingLength: 6 }),
+      plain(4, "hint", 0, 252, W, 36, "Swipe: turn · Tap: review · Double: back", { textColor: 2, isEventCapture: 1 }),
+    ],
+    menuObject: menu(),
+  };
+}
+
+function reviewContent(): string {
+  const f = app.editField!;
+  const before = currentLabel(f, app.spec!.snapshot);
+  const after = app.wheel[app.wheelAt].label;
+  const name = app.spec!.name;
+  switch (app.editStep) {
+    case "review": return reviewText(name, f, before, after);
+    case "same": return `${name.toUpperCase()} · ${f.label}\n\nThe sheet already says ${before}.\n\nDouble: keep turning · Tap: back to the list`;
+    case "saving": return `${name.toUpperCase()} · ${f.label}\n\nSaving ${after}…`;
+    case "saved": return `${name.toUpperCase()} · ${f.label}\n\nSaved: ${app.editNote}\nThe old sheet is kept in ProshopSpeccy's history.\n\nTap: back to the list`;
+    case "error": return `${name.toUpperCase()} · ${f.label}\n\nNot saved: ${app.editNote}\n\nTap: back to the list · Double: keep turning`;
+  }
+}
+
+function specReviewPage() {
+  return { containerTotalNum: 1, textObject: [text(1, "review", 0, H, fitPage(reviewContent()), 1)], menuObject: menu() };
+}
+
+async function refreshReview() {
+  if (!app.bridge) return;
+  if (app.page !== "specreview") return show("specreview");
+  await app.bridge.textContainerUpgrade({ containerID: 1, containerName: "review", content: fitPage(reviewContent()) } as never);
+}
+
+async function openSpecEdit() {
+  app.editFields = editFields(app.spec!.snapshot);
+  return show("specedit");
+}
+
+async function onSpecEditGesture(g: Gesture, index: number) {
+  if (!app.spec) return show(app.root);
+  if (app.page === "specedit") {
+    if (g === "double") { app.specPart = 0; return show("spec"); }
+    const f = app.editFields[index];
+    if (g !== "press" || !f) return;
+    app.editField = f;
+    app.wheel = wheelFor(f, app.spec.snapshot);
+    app.wheelAt = wheelStart(f, app.wheel, app.spec.snapshot);
+    return show("specwheel");
+  }
+  if (app.page === "specwheel") {
+    if (g === "double") return show("specedit");
+    if (g === "up" || g === "down") {
+      const at = turn(app.wheelAt, g, app.wheel.length);
+      if (at === app.wheelAt) return;
+      app.wheelAt = at;
+      return app.bridge?.textContainerUpgrade({ containerID: 3, containerName: "wheel", content: wheelText(app.wheel, at) } as never);
+    }
+    if (g !== "press") return;
+    app.editStep = unchanged(app.editField!, app.spec.snapshot, app.wheel[app.wheelAt]) ? "same" : "review";
+    return show("specreview");
+  }
+  if (app.page === "specreview") {
+    if (app.editStep === "saving") return;
+    if (app.editStep === "review") {
+      if (g === "press") return saveChange();
+      if (g === "double") return show("specwheel");
+      return;
+    }
+    if (g === "double" && (app.editStep === "same" || app.editStep === "error")) return show("specwheel");
+    if (g === "press") return show("specedit");
+  }
+}
+
+// Saved only here, after the press on old → new. The sheet is read again
+// first, so a change made at the shop since it was opened isn't overwritten.
+async function saveChange() {
+  const sheet = app.spec!, f = app.editField!, w = app.wheel[app.wheelAt];
+  const before = currentLabel(f, sheet.snapshot);
+  app.editStep = "saving";
+  await refreshReview();
+  try {
+    const res = await saveSpecSheet(sheet, applyChange(sheet.snapshot, f, w), changeNote(f, before, w.label));
+    app.editNote = `${f.label} is now ${w.label}.`;
+    // Show what the database now holds.
+    const fresh = app.specBowler ? await loadSpecSheet(app.specBowler).catch(() => null) : null;
+    app.spec = fresh ?? { ...sheet, snapshot: applyChange(sheet.snapshot, f, w), lockVersion: res.lockVersion };
+    app.editFields = editFields(app.spec.snapshot);
+    app.editStep = "saved";
+  } catch (err) {
+    app.editNote = (err as Error).message;
+    app.editStep = "error";
+    // Someone else saved first: read their version so the next try starts from it.
+    if (app.specBowler && (err as { status?: number }).status === 409) {
+      const fresh = await loadSpecSheet(app.specBowler).catch(() => null);
+      if (fresh) { app.spec = fresh; app.editFields = editFields(fresh.snapshot); app.editNote += ". Their version is loaded now; check it and try again"; }
+    }
+  }
+  await refreshReview();
 }
 
 async function show(page: Page) {
@@ -1208,6 +1350,7 @@ async function showSheet(bowler: SpecBowler, said: string) {
   const sheet = await loadSpecSheet(bowler);
   if (!sheet) return specMessage(said, `${bowler.name} has no digital spec sheet yet.`);
   app.spec = sheet;
+  app.specBowler = bowler;
   app.specPart = 0;
   app.spanMode = firstSpanMode(sheet.snapshot);
   app.step = "answer";
@@ -1219,7 +1362,9 @@ async function onSpecGesture(g: Gesture) {
   // Back is the hub or the dashboard: EDITH can be opened over a sheet, so app.back may be the sheet itself.
   if (!app.spec || g === "double") return show(app.root);
   if (g === "press") {
-    app.specPart = (app.specPart + 1) % specParts(app.spec.snapshot).length;
+    const parts = specParts(app.spec.snapshot);
+    if (app.specPart % parts.length === parts.length - 1) return openSpecEdit();
+    app.specPart = (app.specPart + 1) % parts.length;
     // Each time the span comes round it starts on the type the sheet shows.
     if (currentPart() === "span") app.spanMode = firstSpanMode(app.spec.snapshot);
     return show("spec");
@@ -1431,6 +1576,7 @@ async function onEvent(ev: EvenHubEvent) {
       app.hubSel = moveSel(app.hubSel, g);
       return redrawHub();
     }
+    if (app.page === "specwheel") return onSpecEditGesture(g, 0);
     return app.page === "spec" ? onSpecGesture(g) : undefined;
   }
 
@@ -1509,6 +1655,9 @@ async function onEvent(ev: EvenHubEvent) {
     return;
   }
   if (app.page === "spec") return onSpecGesture(g);
+  if (app.page === "specedit" || app.page === "specwheel" || app.page === "specreview") {
+    return onSpecEditGesture(g, ev.listEvent?.currentSelectItemIndex ?? 0);   // index 0 arrives missing
+  }
   if (app.page === "pick") {
     if (g === "double") return show(app.root);
     const b = app.bowlers[ev.listEvent?.currentSelectItemIndex ?? 0];
