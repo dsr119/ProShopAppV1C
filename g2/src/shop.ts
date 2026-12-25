@@ -104,7 +104,7 @@ export function sortTickets(tickets: Ticket[], today: string): Ticket[] {
     || (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2));
 }
 
-function apptDetail(a: Appointment, today: string): string {
+export function apptDetail(a: Appointment, today: string): string {
   return [
     `${dayLabel(a.appt_date, today)}${a.appt_time ? ` at ${shortTime(a.appt_time)}` : ""}${a.location ? ` · ${a.location}` : ""}`,
     a.customer_name,

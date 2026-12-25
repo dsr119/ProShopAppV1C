@@ -4,7 +4,8 @@
 // hears, answers and does the rest of the writing.
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
-import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import type { MailInfo } from "./alerts";
+import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoMail, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
 import type { Chat, Conversation } from "./texts";
 import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
@@ -237,6 +238,17 @@ export async function draftReply(e: Edith, id: string, text: string): Promise<{ 
 export async function sendReply(e: Edith, token: string): Promise<void> {
   if (isDemo()) return;
   await edith(e, "/app/texts/send", { token }, 130000);   // the first send, macOS may wait for a click on the Mac
+}
+
+// Email the Mac has sorted (read-only): the Email app and urgent ones in Alerts.
+export async function loadMail(e: Edith): Promise<MailInfo> {
+  if (isDemo()) return demoMail();
+  try {
+    const out = await edith<MailInfo>(e, "/app/mail");
+    return { accounts: out.accounts ?? 0, items: out.items || [] };
+  } catch (err) {
+    throw /No such app endpoint/.test((err as Error).message) ? new Error("update EDITH on the Mac") : err;
+  }
 }
 
 /** A copy of the glasses screen for the mirror page on the Mac (only while the mirror is on). */

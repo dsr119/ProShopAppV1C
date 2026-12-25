@@ -10,6 +10,7 @@ import type { Todo } from "./todo";
 import type { Board, Card, Status } from "./board";
 import type { HubInfo } from "./hub";
 import type { Chat, ChatText, Conversation } from "./texts";
+import type { MailInfo } from "./alerts";
 
 export const isDemo = () => typeof location !== "undefined" && /[?&]demo\b/.test(location.search);
 
@@ -151,10 +152,22 @@ const DEMO_CONVOS: Conversation[] = [
   ] },
 ];
 
+// About 25 seconds after the app opens, a new text comes in, to try the pop-up.
+const OPENED = Date.now();
+const LATE: Conversation = { id: "n:Another Bowler", name: "Another Bowler", group: false, canReply: true, texts: [
+  { me: false, from: "Another Bowler", text: "Are you guys open tomorrow? Need my thumb plugged", at: "" },
+] };
+
 export function demoChats(): Chat[] {
+  if (Date.now() - OPENED > 25000 && !DEMO_CONVOS.includes(LATE)) {
+    LATE.texts[0].at = new Date().toISOString();
+    DEMO_CONVOS.push(LATE);
+  }
   return DEMO_CONVOS.map((c) => {
     const last = c.texts.at(-1) as ChatText;
-    return { id: c.id, name: c.name, group: c.group, canReply: c.canReply, unread: c.id === "n:Sample Bowler" ? 1 : 0, last };
+    const waiting = c.group || last.me ? null : last.at;
+    return { id: c.id, name: c.name, group: c.group, canReply: c.canReply, unread: c.id === "n:Sample Bowler" || c === LATE ? 1 : 0, last,
+      shop: c.id !== "g1", waitingSince: waiting };
   }).sort((a, b) => b.last.at.localeCompare(a.last.at));
 }
 
@@ -167,4 +180,12 @@ export async function demoReplies(id: string): Promise<string[]> {
   return id === "n:Sample Bowler"
     ? ["Yep, it'll be ready by 6", "Can you make it 7 instead?", "I'll text you when it's done"]
     : ["Anytime!", "Glad we could fit you in", "See you next week"];
+}
+
+// Made-up email: one urgent, one not.
+export function demoMail(): MailInfo {
+  return { accounts: 1, items: [
+    { n: 12, from: "Ball Supplier", subject: "Order 4471 delayed", summary: "Your Storm order is delayed to Monday; reply if you want to cancel", urgent: true, at: minsAgo(40) },
+    { n: 11, from: "League Secretary", subject: "Winter league sheet", summary: "Sign-up sheet for the winter league attached", urgent: false, at: minsAgo(200) },
+  ] };
 }

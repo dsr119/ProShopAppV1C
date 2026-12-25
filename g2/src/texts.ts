@@ -5,11 +5,14 @@
 import { fitItem } from "./shop.ts";
 
 export interface ChatText { me: boolean; from: string; text: string; at: string }
-export interface Chat { id: string; name: string; group: boolean; canReply: boolean; unread: number; last: ChatText }
+export interface Chat { id: string; name: string; group: boolean; canReply: boolean; unread: number; last: ChatText;
+  shop?: boolean;                 // the number is a shop customer's (from the Mac)
+  waitingSince?: string | null;   // when the texts Doug hasn't answered began
+}
 export interface Conversation { id: string; name: string; group: boolean; canReply: boolean; texts: ChatText[]; stale?: boolean }
 
 /** What a press on the conversation's list does. */
-export type ReplyAction = { label: string; reply?: string; say?: true; more?: true; all?: true };
+export type ReplyAction = { label: string; reply?: string; say?: true; more?: true; all?: true; settle?: true };
 
 const TZ = "America/New_York";
 const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
@@ -65,7 +68,10 @@ export function replyActions(c: Conversation, replies: string[] | null, error = 
     ? [{ label: "EDITH is thinking of replies…" }]
     : replies.length ? replies.map((r) => ({ label: fitItem(`"${r}"`), reply: r }))
     : [{ label: error ? fitItem(`No ideas: ${error}`) : "No reply ideas", more: true }];
-  return [...ideas, { label: "Say my own reply", say: true }, ...(replies?.length ? [{ label: "Three different ideas", more: true } as ReplyAction] : []), all];
+  // When they wrote last, Doug can say it needs no answer (it leaves Alerts).
+  const theyWroteLast = c.texts.length > 0 && !c.texts.at(-1)!.me;
+  return [...ideas, { label: "Say my own reply", say: true }, ...(replies?.length ? [{ label: "Three different ideas", more: true } as ReplyAction] : []),
+    ...(theyWroteLast ? [{ label: "No reply needed", settle: true } as ReplyAction] : []), all];
 }
 
 export type SendStep = "listening" | "hearing" | "drafting" | "ready" | "sending" | "sent" | "error";

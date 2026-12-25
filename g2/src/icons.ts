@@ -49,10 +49,11 @@ const ICONS: Record<AppId, (c: Ctx) => void> = {
     c.strokeRect(-14, -9, 28, 18);
     c.beginPath(); c.moveTo(-14, -9); c.lineTo(0, 3); c.lineTo(14, -9); c.stroke();
   },
-  calendar(c) {                       // a page of days
-    c.strokeRect(-13, -11, 26, 23);
-    c.fillRect(-13, -11, 26, 6);
-    for (const x of [-7, 0, 7]) for (const y of [0, 7]) c.fillRect(x - 1.5, y - 1.5, 3, 3);
+  alerts(c) {                         // a bell
+    c.beginPath();
+    c.moveTo(-11, 8); c.quadraticCurveTo(-8, 4, -8, -2); c.arc(0, -3, 8, Math.PI, 0); c.quadraticCurveTo(8, 4, 11, 8); c.closePath(); c.stroke();
+    c.beginPath(); c.arc(0, 11, 3, 0, Math.PI); c.stroke();
+    c.beginPath(); c.moveTo(0, -11); c.lineTo(0, -13); c.stroke();
   },
 };
 

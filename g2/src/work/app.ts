@@ -151,7 +151,7 @@ export function createWorkTickets(host: WorkHost) {
       s.me = box.me;
       const events = box.mails.map((m) => parseTicketEmail(m, s.me)).filter((e) => e !== null);
       ({ mine: s.mine, queue: s.queue } = openTodo(buildTodo(events, box.checked), new Date()));
-      s.status = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      s.status = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
       s.loaded = true;
     } catch (err) {
       s.status = "Offline";
