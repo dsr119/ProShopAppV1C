@@ -45,7 +45,7 @@ laptop) on your glasses.
 
 - **Dashboard** (Pro Shop's main screen): the time and date, today's appointments
   and the next one coming, and open tickets with the urgent and overdue ones
-  first. Below that: **All appointments**, **All tickets**, **Talk to EDITH**.
+  first. Below that: **All appointments** and **All tickets** (to-do is its own icon on the hub).
   Swipe to move, press to open. Double press here goes back to the hub.
 - **All appointments** lists every booking from today out two weeks;
   **All tickets** lists every open ticket. Press one for its details. Double
@@ -76,8 +76,20 @@ laptop) on your glasses.
      hole size, with the insert type.
 
   **Press** for the next part, **double press** to go back (to the hub, or the dashboard if you came from Pro Shop).
-  No-thumb sheets only have the fingers. Sheets are read-only here. They're
-  looked up directly, not by EDITH, so they don't use Claude at all.
+  No-thumb sheets only have the fingers. They're looked up directly, not by
+  EDITH, so they don't use Claude at all.
+
+  **Changing a number.** Press after the last part for **Change a number**:
+  every span, pitch, hole, grip size, bridge and slug on the sheet with what
+  it says now. Press one for its wheel (the same values as ProshopSpeccy's
+  editor: spans 2 to 6 in 1/32, pitches 0 to 2 in 1/32 with the direction,
+  holes 1/4 to 1 1/4 in 1/64, and so on). **Swipe** to turn it, **press** to
+  see *Was* and *New* side by side, **press again** to save, **double press**
+  to keep turning. Nothing is saved before that last press. The save goes
+  through ProshopSpeccy's own `save_fit_revision`: a new revision with the
+  note "Changed on the glasses: …", the old one kept in its history. If the
+  sheet was changed at the shop since it was opened, the save is refused and
+  the newer sheet is loaded. Text (notes, ovals, brands) isn't changed here.
 - **Hands-free** (menu → Start hands-free): the mic stays open while the app
   is open. Say "Hey EDITH, make a work order for…". The words show with a 3
   second countdown, then send. Double press stops it, and press sends it right
@@ -85,7 +97,7 @@ laptop) on your glasses.
   need the wake word. Each phrase is only sent for transcription when someone
   is actually talking, which costs about 25¢ an hour of real speech and uses
   more glasses battery.
-- **To-do** (top of the dashboard list, or menu → To-do) opens Doug's
+- **To-do** (its icon on the hub) opens Doug's
   **board**, the same one as Punchlist: a strip for the to-do list on top,
   then **Backlog, To Do, Doing, Done** side by side, each with its count and
   the first cards. Swipe to move the bright box, press to open it, double
@@ -129,13 +141,14 @@ laptop) on your glasses.
 G2 mic → phone (this app) → EDITH Mac mini (Tailscale): Whisper turns the audio into words
        → you confirm on the glasses → OpenClaw on the Mac does it, says what it did
 Home list ← Supabase REST, read-only, with the web app's publishable key
-Spec sheets ← ProshopSpeccy's Supabase REST, read-only, with its publishable key
+Spec sheets ← ProshopSpeccy's Supabase REST with its publishable key; changes → its save_fit_revision
 ```
 
 Spec sheets only load while the Pro Shop in ProshopSpeccy is in open-link
 mode (`shops.open_access`), the same setting that lets its web app work
-without signing in. Turn that off and the glasses get "Couldn't reach the
-spec sheets".
+without signing in (saves made that way show as "Shared link" in its
+history). Turn that off and the glasses get "Couldn't reach the spec
+sheets".
 
 The app holds no secret of its own: the glasses code is typed on the phone and
 kept in the Even app's storage for this app. For shop work OpenClaw calls the
