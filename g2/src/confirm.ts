@@ -27,6 +27,9 @@ const READS = /\b(?:any|my|new|unread|the)\s+(?:texts?|messages?|e-?mails?|calls
 // "how about you text Mike", "what about Friday at 5 for Mike": a question in form, a request in fact.
 const SUGGESTION = /^(?:how|what) about\b|^(?:what|how) if\b|^is it ok(?:ay)? (?:if|to)\b|^do you (?:want|mind)\b/i;
 
+// …but only a day or a shop after "what about" is the last question again: "What about tomorrow?"
+const SAME_AGAIN = /^(?:how|what) about\s+(?:on |at |the )?(?:today|tomorrow|(?:(?:this|next) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:this |next )?week(?:end)?|valley|south ?side)\W*$/i;
+
 export type Plan = "now" | "press" | number;
 
 /** "now", "press" (hold-to-talk waits for a press) or the seconds of a hands-free countdown. */
@@ -34,6 +37,7 @@ export function sendPlan(words: string, { answering = false, handsFree = false }
   const later: Plan = handsFree ? COUNTDOWN_S : "press";
   const said = String(words || "").trim().replace(/^[\s,.!?-]*(?:(?:um+|uh+|so|ok(?:ay)?|hey)\b)?[\s,.!?-]*/i, "");
   if (!said || answering) return later;
+  if (SAME_AGAIN.test(said)) return "now";
   if (!QUESTION.test(said) || SUGGESTION.test(said)) return later;
   // Each sentence counts: "Is it done? Mark it done" asks for a change.
   const readOnly = said.replace(READS, " reading ");
