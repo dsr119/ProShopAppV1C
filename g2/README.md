@@ -31,10 +31,15 @@ Laid out from Doug's sketch (0.7.0):
 - **Apps:** Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH, each
   with a one-line count. Press to go in; double press inside comes back to the
   hub. Double press on the hub exits. Hold anywhere to talk to EDITH.
-- **Work Tickets** (`src/work/`) is the separate Work Tickets app
-  (`../g2-tickets`) moved in: same screens, its own password and Outlook
-  sign-in on the phone screen. `src/work/tickets.ts` is a copy of
-  `g2-tickets/src/tickets.ts`; keep them the same while both exist.
+- **Work Tickets** (`src/work/`): your IU19 helpdesk tickets. The Mac reads
+  the helpdesk email (forwarded to a mailbox of its own) and builds the list
+  (edith-agent `src/work.mjs`, set up with `edith work connect`); the glasses
+  get it from the bridge with the glasses code. The last list shows at once
+  and a fresh one loads behind it. Press a ticket, then Check off: it leaves
+  the list right away and comes back with a note if the Mac refuses. Undo
+  check-off and Refresh are in the menu. No replies for now. Ticket text never
+  goes to EDITH's agent or voice, and passwords in tickets show as ••••.
+  `?demo` has made-up tickets (`&checkfail` shows a refused check-off).
 - "Hey Even, show the home screen" / "show my work tickets" switch to them
   while the app is open (`edith show hub` / `edith show work` on the Mac).
 

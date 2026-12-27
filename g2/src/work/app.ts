@@ -1,40 +1,47 @@
 // Work Tickets inside the EDITH hub: your IU19 helpdesk tickets as a to-do
-// list. The same screens as the separate Work Tickets app (g2-tickets):
+// list, built on the Mac (edith-agent src/work.mjs) from the helpdesk email.
 //
 //   List     your open tickets (newest activity first, waiting-on-them last),
 //            then new unassigned ones from the last 3 days. Press one to open
-//            it. Double press goes back to the hub.
-//   Ticket   who, state and the newest note. Below: Check off, Reply.
-//            Hold anywhere on it to reply by voice. Double press goes back.
-//   Reply    talk, then press (or release, if holding). The words show:
-//            press to send, hold to say it again, double press to drop it.
-//            The reply goes to the helpdesk email, so it lands on the ticket.
+//            it. Double press goes back to the hub. The last list shows at
+//            once; a fresh one loads behind it.
+//   Ticket   who, state and the newest note. Below: Check off. Double press
+//            goes back. (Replies are off for now: the forwarding mailbox isn't
+//            Doug's IU19 address. ACTIONS is where Reply would come back.)
 //   Menu     (tap, then long press) Refresh, Undo check-off.
+//   Hold     anywhere in Work Tickets talks to EDITH, as everywhere else.
+//
+// IU19 was promised that ticket text never reaches EDITH's agent or voice:
+// nothing here calls talk, /app/ask or /app/speak, and host.note only gets counts.
 //
 // The hub owns the bridge, the clock and the sleep timer; this module owns
 // its own screens while it's open and hands every gesture back when it's done.
-import { AudioInputSource, type EvenAppBridge } from "@evenrealities/even_hub_sdk";
-import { checkOff, connectCheck, connectStart, loadMail, sendReply, transcribe } from "./api";
-import { isDemo } from "./demo";
+import type { EvenAppBridge } from "@evenrealities/even_hub_sdk";
+import type { Edith } from "../api";
+import { checkOff, loadWork } from "./api";
 import { fitItem } from "../shop";
-import { buildTodo, clip, detailText, fitPage, openTodo, parseTicketEmail, rowLabel, toBase64, type Ticket } from "./tickets";
+import { detailText, rowLabel, type Ticket } from "./tickets";
+import { emptyRows, phoneLine, problemRows, putBack, summaryText, takeOff, titleText, type Taken, type WorkView } from "./list";
 
 const W = 576, H = 288;
-const MAX_AUDIO_BYTES = 30 * 32000;
 const MAX_ROWS = 20;               // the firmware's list limit
-const ACTIONS = ["Check off", "Reply (or hold to talk)"];
+const ACTIONS = ["Check off"];
+const MESSAGE_MS = 6000;           // "✓ #2090 checked off" stays this long
 
 export type WorkGesture = "press" | "double" | "hold" | "release" | "up" | "down";
-type Page = "list" | "ticket" | "voice";
-type VoiceStep = "listening" | "hearing" | "confirm" | "sending" | "sent" | "error";
+type Page = "list" | "ticket";
 
 export interface WorkHost {
   bridge: () => EvenAppBridge | null;
+  /** The Mac, with the glasses code. */
+  edith: () => Edith;
+  /** The glasses code is set on the phone (or it's the demo). */
+  hasEdith: () => boolean;
   /** Back to the hub. */
   exit: () => Promise<unknown>;
-  /** The hub's hands-free mic is open: leave it open after a reply. */
-  micShared: () => boolean;
-  /** A line for the phone screen. */
+  /** Work Tickets is on the glasses now (not left, not asleep): late answers draw only then. */
+  active: () => boolean;
+  /** The status line on the phone screen (counts only, never ticket text). */
   note: (msg: string) => void;
   /** The ticket counts changed (the hub's list shows them). */
   changed: () => void;
@@ -43,55 +50,51 @@ export interface WorkHost {
 export function createWorkTickets(host: WorkHost) {
   const s = {
     page: "list" as Page,
-    password: "",
-    me: "",
-    mine: [] as Ticket[],
-    queue: [] as Ticket[],
+    view: { hasCode: false, list: null, loading: false, offline: false, message: "" } as WorkView,
     rows: [] as (Ticket | null)[],
+    shown: "",                     // the list rows last drawn, to redraw only the title when they're the same
     open: null as Ticket | null,
     lastChecked: null as Ticket | null,
-    status: "",
-    loaded: false,
-    step: "listening" as VoiceStep,
-    recording: false,
-    holdToTalk: true,
-    chunks: [] as Uint8Array[],
-    bytes: 0,
-    heard: "",
-    message: "",
+    checking: 0,
+    messageTimer: 0 as ReturnType<typeof setTimeout> | 0,
   };
 
-  const ready = () => !!s.password || isDemo();
+  const view = (): WorkView => ({ ...s.view, hasCode: host.hasEdith() });
   const menu = () => ({ menuItems: [{ itemName: "Refresh", itemID: 1 }, { itemName: "Undo check-off", itemID: 2 }] });
   const text = (id: number, name: string, y: number, h: number, content: string, capture = 0, extra = {}) =>
     ({ xPosition: 0, yPosition: y, width: W, height: h, containerID: id, containerName: name, content, isEventCapture: capture, paddingLength: 4, ...extra });
 
   function listRows(): { labels: string[]; rows: (Ticket | null)[] } {
+    const v = view();
     const labels: string[] = [];
     const rows: (Ticket | null)[] = [];
-    for (const t of s.mine) { labels.push(rowLabel(t)); rows.push(t); }
-    if (s.queue.length) {
-      labels.push(clip(`— New, unassigned (${s.queue.length}) —`));
+    const list = v.list?.connected ? v.list : null;
+    for (const l of problemRows(v)) { labels.push(l); rows.push(null); }
+    for (const t of list?.mine ?? []) { labels.push(rowLabel(t)); rows.push(t); }
+    if (list?.queue.length) {
+      labels.push(`— New, unassigned (${list.queue.length}) —`);
       rows.push(null);
-      for (const t of s.queue) { labels.push(rowLabel(t)); rows.push(t); }
+      for (const t of list.queue) { labels.push(rowLabel(t)); rows.push(t); }
     }
-    if (!labels.length) {
-      labels.push(!ready() ? "Set the tickets password on your phone" : s.loaded ? "Nothing open. Nice." : "Loading…");
-      rows.push(null);
+    if (!rows.some((r) => r)) {
+      labels.length = 0; rows.length = 0;
+      for (const l of [...problemRows(v), ...emptyRows(v)]) { labels.push(l); rows.push(null); }
     }
-    return { labels: labels.slice(0, MAX_ROWS), rows: rows.slice(0, MAX_ROWS) };
+    // Every item fits the glasses' 63 bytes, or the whole page is refused.
+    return { labels: labels.slice(0, MAX_ROWS).map(fitItem), rows: rows.slice(0, MAX_ROWS) };
   }
 
   function listPage() {
     const { labels, rows } = listRows();
     s.rows = rows;
+    s.shown = labels.join("\n");
     return {
       containerTotalNum: 2,
-      textObject: [text(1, "title", 0, 32, `WORK TICKETS · ${s.mine.length} mine   ${s.status}`, 0, { textColor: 3 })],
+      textObject: [text(1, "title", 0, 32, titleText(view()), 0, { textColor: 3 })],
       listObject: [{
         xPosition: 0, yPosition: 32, width: W, height: H - 32,
         containerID: 2, containerName: "list", isEventCapture: 1,
-        itemContainer: { itemCount: labels.length, itemName: labels.map(fitItem), isItemSelectBorderEn: 1 },
+        itemContainer: { itemCount: labels.length, itemName: labels, isItemSelectBorderEn: 1 },
       }],
       menuObject: menu(),
     };
@@ -100,140 +103,109 @@ export function createWorkTickets(host: WorkHost) {
   function ticketPage() {
     return {
       containerTotalNum: 2,
-      textObject: [text(3, "detail", 0, 200, detailText(s.open!))],
+      // Not capturing: an overflowing capturing box would eat a swipe.
+      textObject: [text(3, "detail", 0, 230, detailText(s.open!))],
       listObject: [{
-        xPosition: 0, yPosition: 202, width: W, height: H - 202,
+        xPosition: 0, yPosition: 232, width: W, height: H - 232,
         containerID: 4, containerName: "actions", isEventCapture: 1,
-        itemContainer: { itemCount: ACTIONS.length, itemName: ACTIONS, isItemSelectBorderEn: 1 },
+        itemContainer: { itemCount: ACTIONS.length, itemName: ACTIONS.map(fitItem), isItemSelectBorderEn: 1 },
       }],
       menuObject: menu(),
     };
-  }
-
-  function voiceText(): string {
-    const t = s.open!;
-    const body = {
-      listening: s.holdToTalk ? "● Listening… release when done" : "● Listening… press when done",
-      hearing: "Hearing that…",
-      confirm: `"${s.heard}"\n\nPress: send · Hold: say again · Double: drop it`,
-      sending: `"${s.heard}"\n\nSending…`,
-      sent: `"${s.heard}"\n\nSent. Press to go back.`,
-      error: `${s.message}\n\nPress: back · Hold: try again`,
-    }[s.step];
-    return fitPage(`Reply to #${t.id} ${t.title}\n\n${body}`);
   }
 
   async function show(page: Page) {
     const bridge = host.bridge();
     if (!bridge) return;
     s.page = page;
-    const layout = page === "list" ? listPage() : page === "ticket" ? ticketPage()
-      : { containerTotalNum: 1, textObject: [text(5, "wvoice", 0, H, voiceText(), 1)], menuObject: menu() };
+    const layout = page === "list" ? listPage() : ticketPage();
     await bridge.rebuildPageContainer(layout as never);
   }
 
-  async function refreshVoice() {
+  /** The list again: only the title when the rows are the same (keeps the highlight), else a rebuild. */
+  async function redrawList() {
     const bridge = host.bridge();
-    if (!bridge) return;
-    if (s.page !== "voice") return show("voice");
-    await bridge.textContainerUpgrade({ containerID: 5, containerName: "wvoice", content: voiceText() } as never);
+    if (!bridge || s.page !== "list" || !host.active()) return;
+    if (listRows().labels.join("\n") !== s.shown) return show("list");
+    await bridge.textContainerUpgrade({ containerID: 1, containerName: "title", content: titleText(view()) } as never);
+  }
+
+  function say(message: string, active: boolean) {
+    s.view.message = message;
+    if (s.messageTimer) clearTimeout(s.messageTimer);
+    s.messageTimer = setTimeout(() => { s.view.message = ""; s.messageTimer = 0; if (active) redrawList().catch(() => {}); }, MESSAGE_MS);
   }
 
   // -------------------------------------------------------------------------
   // Data
   // -------------------------------------------------------------------------
 
-  /** Loads the mailbox; redraws the list if it's on screen and `active`. */
-  async function load(active: boolean) {
-    if (!ready()) { s.status = ""; s.mine = []; s.queue = []; host.changed(); if (active && s.page === "list") await show("list"); return; }
+  /** Loads the list from the Mac; redraws it if it's on screen and `active`. */
+  async function load(active: boolean, fresh = false) {
+    if (!host.hasEdith()) { s.view.list = null; host.note(phoneLine(view())); host.changed(); if (active) await redrawList(); return; }
+    s.view.loading = true;
     try {
-      const box = await loadMail(s.password);
-      s.me = box.me;
-      const events = box.mails.map((m) => parseTicketEmail(m, s.me)).filter((e) => e !== null);
-      ({ mine: s.mine, queue: s.queue } = openTodo(buildTodo(events, box.checked), new Date()));
-      s.status = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-      s.loaded = true;
-    } catch (err) {
-      s.status = "Offline";
-      host.note(`Work tickets: ${(err as Error).message}`);
+      const list = await loadWork(host.edith(), fresh);
+      // A check-off still on its way to the Mac stays off the new list.
+      s.view.list = s.lastChecked && s.checking ? takeOff(list, s.lastChecked.id)?.list ?? list : list;
+      s.view.offline = false;
+    } catch {
+      s.view.offline = true;
     }
+    s.view.loading = false;
+    host.note(phoneLine(view()));
     host.changed();
-    if (active && s.page === "list") await show("list");
+    if (active) await redrawList();
   }
 
   async function checkOffOpen() {
     const t = s.open;
-    if (!t) return;
-    t.done = true;
-    s.mine = s.mine.filter((x) => x !== t);
-    s.queue = s.queue.filter((x) => x !== t);
+    const list = s.view.list;
+    if (!t || !list) return;
+    const taken = takeOff(list, t.id);
+    if (!taken) return show("list");
+    s.view.list = taken.list;
     s.lastChecked = t;
+    s.checking++;
+    s.view.message = `Checking off #${t.id}…`;
     host.changed();
     await show("list");
-    try { await checkOff(s.password, t.id); } catch (err) { host.note(`Couldn't save the check-off: ${(err as Error).message}`); }
+    try {
+      await checkOff(host.edith(), t.id);
+      s.checking--;
+      say(`✓ #${t.id} checked off`, true);
+    } catch (err) {
+      s.checking--;
+      rollBack(taken);
+      say(`Not checked off: #${t.id} is back`, true);
+      host.note(`Couldn't check off #${t.id}: ${(err as Error).message}`);
+    }
+    host.changed();
+    await redrawList();
+  }
+
+  function rollBack(taken: Taken) {
+    if (s.view.list) s.view.list = putBack(s.view.list, taken);
+    if (s.lastChecked?.id === taken.ticket.id) s.lastChecked = null;
   }
 
   async function undoCheck() {
     const t = s.lastChecked;
-    if (!t) return;
+    if (!t) { say("Nothing to undo", true); return redrawList(); }
     s.lastChecked = null;
-    try { await checkOff(s.password, t.id, true); } catch { /* the refresh shows the truth */ }
-    await load(true);
-  }
-
-  // -------------------------------------------------------------------------
-  // Voice reply
-  // -------------------------------------------------------------------------
-
-  async function startRecording(holdToTalk: boolean) {
-    const bridge = host.bridge();
-    if (!bridge || s.recording || !s.open) return;
-    s.recording = true;
-    s.holdToTalk = holdToTalk;
-    s.chunks = [];
-    s.bytes = 0;
-    s.step = "listening";
-    await refreshVoice();
-    if (!host.micShared()) await bridge.audioControl(true, AudioInputSource.Glasses);
-  }
-
-  async function stopRecording() {
-    const bridge = host.bridge();
-    if (!bridge || !s.recording) return;
-    s.recording = false;
-    if (!host.micShared()) await bridge.audioControl(false);
-    if (s.bytes < 8000 && !isDemo()) return show("ticket");   // a slip, not speech
-    s.step = "hearing";
-    await refreshVoice();
     try {
-      s.heard = await transcribe(s.password, toBase64(s.chunks));
-      if (s.heard) s.step = "confirm";
-      else { s.step = "error"; s.message = "I didn't catch that."; }
+      await checkOff(host.edith(), t.id, true);
+      say(`#${t.id} is back on the list`, true);
     } catch (err) {
-      s.step = "error";
-      s.message = `Couldn't hear that: ${(err as Error).message}`;
+      s.lastChecked = t;
+      say(`Couldn't undo #${t.id}`, true);
+      host.note(`Couldn't undo #${t.id}: ${(err as Error).message}`);
     }
-    s.chunks = [];
-    await refreshVoice();
-  }
-
-  async function send() {
-    const t = s.open;
-    if (!t?.replyTo) { s.step = "error"; s.message = "No email to reply to."; return refreshVoice(); }
-    s.step = "sending";
-    await refreshVoice();
-    try {
-      await sendReply(s.password, t.replyTo, s.heard);
-      s.step = "sent";
-    } catch (err) {
-      s.step = "error";
-      s.message = `Not sent: ${(err as Error).message}`;
-    }
-    await refreshVoice();
+    await load(true, true);
   }
 
   return {
-    /** Opens the ticket list (fresh data loads behind it). */
+    /** Opens the ticket list: the last one at once, a new one behind it. */
     async enter() {
       s.open = null;
       await show("list");
@@ -242,20 +214,14 @@ export function createWorkTickets(host: WorkHost) {
     /** The list or ticket screen as it stands, to draw under EDITH's pop-up. */
     layout: () => (s.page === "ticket" && s.open ? ticketPage() : listPage()),
     /** Redraws whatever was on screen (after the lenses wake). */
-    redraw: () => show(s.page === "voice" && !s.open ? "list" : s.page),
-    /** Going to sleep: a reply in progress isn't worth coming back to. */
-    settle() { if (s.page === "voice" && !s.recording) s.page = s.open ? "ticket" : "list"; },
-    busy: () => s.recording || (s.page === "voice" && (s.step === "hearing" || s.step === "sending")),
-    atList: () => s.page === "list",
-    onAudio(pcm: Uint8Array): boolean {
-      if (!s.recording) return false;
-      s.chunks.push(pcm);
-      s.bytes += pcm.length;
-      if (s.bytes >= MAX_AUDIO_BYTES) stopRecording();
-      return true;
-    },
+    redraw: () => show(s.page === "ticket" && s.open ? "ticket" : "list"),
+    settle() { /* nothing in progress is worth coming back to */ },
+    busy: () => false,
+    /** Hold talks to EDITH everywhere in Work Tickets (there's no voice reply for now). */
+    atList: () => true,
+    onAudio(_pcm: Uint8Array): boolean { return false; },
     async onMenu(id: number) {
-      if (id === 1) return load(true);
+      if (id === 1) { say("Refreshing…", true); await redrawList(); return load(true, true); }
       if (id === 2) return undoCheck();
     },
     async onGesture(g: WorkGesture, index: number) {
@@ -264,40 +230,14 @@ export function createWorkTickets(host: WorkHost) {
         if (g !== "press") return;
         const t = s.rows[index];
         if (t) { s.open = t; return show("ticket"); }
-        if (!s.loaded && ready()) return load(true);   // "Loading…"/"Offline": press to retry
+        if (host.hasEdith() && (!s.view.list || s.view.offline)) return load(true, true);   // "Loading…"/"offline": press to retry
         return;
       }
-      if (s.page === "ticket") {
-        if (g === "hold") { await show("voice"); return startRecording(true); }
-        if (g === "double") return show("list");
-        if (g !== "press") return;
-        if (index === 0) return checkOffOpen();
-        await show("voice");
-        return startRecording(false);
-      }
-      // Reply page.
-      if (g === "release") return s.holdToTalk ? stopRecording() : undefined;
-      if (s.recording) return g === "press" ? stopRecording() : undefined;
-      if (s.step === "hearing" || s.step === "sending") return;
-      if (g === "hold") return startRecording(true);
-      if (s.step === "confirm") {
-        if (g === "press") return send();
-        if (g === "double") return show("ticket");
-        return;
-      }
-      if (g === "press" || g === "double") return show("ticket");
+      if (g === "double") { s.open = null; return show("list"); }
+      if (g === "press" && ACTIONS[index] === "Check off") return checkOffOpen();
     },
-    /** For the hub's list: "3 mine · 2 new", or why there's nothing. */
-    summary(): string {
-      if (!ready()) return "set up on phone";
-      if (!s.loaded) return s.status === "Offline" ? "offline" : "";
-      return `${s.mine.length} mine${s.queue.length ? ` · ${s.queue.length} new` : ""}`;
-    },
-    load,
-    get password() { return s.password; },
-    setPassword(pw: string) { s.password = pw.trim(); s.loaded = false; },
-    connectStart: () => connectStart(s.password),
-    connectCheck: () => connectCheck(s.password),
+    summary: () => summaryText(view()),
+    load: (active: boolean) => load(active),
   };
 }
 
