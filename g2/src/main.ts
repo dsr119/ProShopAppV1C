@@ -85,6 +85,7 @@ import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unr
   type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
 import { Mirror, mirrored } from "./mirror";
+import { painted, type Painter } from "./paint";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
@@ -124,6 +125,8 @@ type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | 
 
 const app = {
   bridge: null as EvenAppBridge | null,
+  painter: null as Painter | null,   // every drawing call goes through it, one at a time
+  pressAfter: 0,            // presses before this (ms, performance.now) are ignored: the screen just changed
   page: "hub" as Page,
   back: "hub" as Page,      // where press / double press returns from details or EDITH
   root: "hub" as "hub" | "dash",   // where To-do and spec sheets go back to: the hub, or Pro Shop's dashboard
@@ -345,6 +348,7 @@ function sendTiles() {
       const key = JSON.stringify([pair.map((a) => [a.id, a.badge, a.label]), sel]);
       if (app.tilesShown[i] === key) continue;
       const r = await app.bridge.updateImageRawData({ containerID: 10 + i, containerName: `tile${i}`, imageData: tileBytes(pair, sel, key) } as never);
+      if (String(r) === "superseded") return;   // a newer page or picture took its place
       if (String(r) !== "success") console.warn(`Hub icon ${i}:`, r);
       else app.tilesShown[i] = key;
     }
@@ -816,7 +820,8 @@ async function onSpecEditGesture(g: Gesture, index: number) {
     }
     if (g !== "press") return;
     app.editStep = unchanged(app.editField!, app.spec.snapshot, app.wheel[app.wheelAt]) ? "same" : "review";
-    return show("specreview");
+    await show("specreview");
+    return holdPresses();   // "Press: save" just appeared
   }
   if (app.page === "specreview") {
     if (app.editStep === "saving") return;
@@ -857,7 +862,8 @@ async function onSpokenChange(ch: ReturnType<typeof spokenChange> & object) {
   }
   app.wheelAt = ch.index;
   app.editStep = unchanged(ch.field, app.spec!.snapshot, ch.value) ? "same" : "review";
-  return show("specreview");
+  await show("specreview");
+  return holdPresses();
 }
 
 // Saved only here, after the press on old → new. The sheet is read again
@@ -1159,6 +1165,7 @@ async function readyReply(words: string) {
     const d = await draftReply(edith(), c.id, app.draft.text);
     app.draft = { token: d.token, name: d.name, text: d.text };
     await refreshSend("ready");
+    holdPresses();   // "Press: send" just appeared: a press already on its way doesn't count
   } catch (err) {
     app.sendNote = (err as Error).message;
     await refreshSend("error");
@@ -1755,6 +1762,10 @@ function gestureOf(ev: EvenHubEvent): Gesture {
   return null;
 }
 
+const pressReady = () => (!app.painter || app.painter.pageOn()) && performance.now() >= app.pressAfter;
+/** Presses wait this long after something that a stray press could act on appears. */
+const holdPresses = (ms = 400) => { app.pressAfter = performance.now() + ms; };
+
 async function onMenu(id: number) {
   if (id === 1) {
     await show("voice");
@@ -1796,6 +1807,9 @@ async function onEvent(ev: EvenHubEvent) {
   // Asleep: a touch only wakes the screen (holding to talk still works).
   if (app.asleep && g !== "hold" && g !== "release") return show(app.page);
   armSleep();
+  // A press acts only on what is really on the glasses: not on a page still
+  // on its way, nor in the moment after a pop-up or a "Press: send" appears.
+  if ((g === "press" || g === "double") && !pressReady()) return;
 
   // Work Tickets runs its own screens; holding on its list still talks to EDITH.
   if (app.page === "work" && !(g === "hold" && work.atList())) {
@@ -2099,8 +2113,12 @@ async function main() {
   const raw = await waitForEvenAppBridge();
   // Opened from the glasses' own menu or the phone's: the host says once, right after loading.
   raw.onLaunchSource((src) => { app.launchedFrom = src; console.info("EDITH opened from", src); });
-  const bridge = mirrored(raw, mirror);
+  // Wrap order: the painter outside, so the mirror only sees what was really sent.
+  const paint = painted(mirrored(raw, mirror));
+  const bridge = paint.bridge;
   app.bridge = bridge;
+  app.painter = paint.painter;
+  (window as unknown as { __edithPaint?: Painter }).__edithPaint = paint.painter;   // for tools/feel.mjs
   // Up to 0.4.0 there was also a box for the shop's password. Forget what was in
   // it, unless it's the glasses code (48 hex digits) pasted in the wrong box.
   const old = (await bridge.getLocalStorage("password")) || "";
