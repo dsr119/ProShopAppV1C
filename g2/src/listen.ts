@@ -90,9 +90,63 @@ export class PhraseCatcher {
     return spoken >= this.o.minMs ? done : null;
   }
 
+  /** The phrase so far and how long it has been quiet (ms), or null between phrases. Changes nothing. */
+  peek(): { chunks: Uint8Array[]; quietMs: number; spokenMs: number } | null {
+    if (!this.phrase) return null;
+    return { chunks: this.phrase.slice(), quietMs: ms(this.quietBytes), spokenMs: ms(this.phraseBytes - this.quietBytes - this.leadBytes) };
+  }
+
+  get minMs() { return this.o.minMs; }
+
   private keepPre(c: Uint8Array) {
     this.pre.push(c);
     if (this.pre.length > this.o.preRollChunks) this.pre.shift();
+  }
+}
+
+// Hands-free hears sooner: once a phrase has been quiet for 500 ms its words
+// are already being worked out, and they're used if the quiet reaches the
+// usual 900 ms. If Doug starts talking again, that early guess is thrown away.
+// Only one early guess at a time, and a phrase is never sent twice.
+export const EARLY_MS = 500;
+
+export type EarlyStep =
+  | { early: Uint8Array[]; id: number }       // start working out these words now
+  | { drop: number }                           // speech went on: forget that early guess
+  | { done: Uint8Array[]; useEarly: number | null }  // the phrase ended: use the guess with this id, or send these chunks
+  | null;
+
+export class EarlyHearing {
+  readonly catcher: PhraseCatcher;
+  private id = 0;
+  private early: number | null = null;   // the guess for the phrase being said, if any
+  private earlyMs: number;
+  constructor(catcher = new PhraseCatcher(), earlyMs = EARLY_MS) { this.catcher = catcher; this.earlyMs = earlyMs; }
+
+  /** True while an early guess is being worked out, so no second one starts. */
+  inFlight = false;
+
+  reset() { this.catcher.reset(); this.early = null; }
+
+  feed(pcm: Uint8Array): EarlyStep {
+    const done = this.catcher.feed(pcm);
+    if (done) {
+      const useEarly = this.early;
+      this.early = null;
+      return { done, useEarly };
+    }
+    const now = this.catcher.peek();
+    if (!now) {
+      // The phrase ended too short to count, or there wasn't one.
+      if (this.early !== null) { const drop = this.early; this.early = null; return { drop }; }
+      return null;
+    }
+    if (this.early !== null && now.quietMs === 0) { const drop = this.early; this.early = null; return { drop }; }
+    if (this.early === null && !this.inFlight && now.quietMs >= this.earlyMs && now.spokenMs >= this.catcher.minMs) {
+      this.early = ++this.id;
+      return { early: now.chunks, id: this.early };
+    }
+    return null;
   }
 }
 
