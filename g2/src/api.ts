@@ -256,3 +256,9 @@ export async function sendMirror(e: Edith, shot: unknown): Promise<void> {
   if (isDemo() || !e.code) return;
   await edith<{ ok?: boolean }>(e, "/app/mirror", shot, 5000);
 }
+
+// EDITH's words as the Mac's voice (macOS `say`), base64 AAC, for the AirPod.
+export async function speakOnMac(e: Edith, text: string): Promise<string> {
+  if (isDemo()) return "";
+  return (await edith<{ audio?: string }>(e, "/app/speak", { text }, 20000)).audio || "";
+}

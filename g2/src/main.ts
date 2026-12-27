@@ -72,7 +72,7 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { sendMirror, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
+import { sendMirror, speakOnMac, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
@@ -93,6 +93,7 @@ import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, next
 import { applyChange, changeNote, currentLabel, editFields, fieldRow, reviewText, turn, unchanged, wheelFor, wheelStart,
   wheelText, type EditField, type WheelValue } from "./spec-edit";
 import { spokenChange } from "./spec-voice";
+import { Voice, VOICE_MODES, pickVoice, type VoiceMode } from "./speak";
 import { newWish, todoRows, type Todo, type TodoRow } from "./todo";
 import { boardHead, cardActions, cardLabel, cardsIn, cardText, columnBox, columnOf, columnTitle, firstFocus, focusOfStatus,
   movedLine, moveFocus, stripBox, withMove, type Board, type Card, type CardAction, type Focus, type Status } from "./board";
@@ -228,6 +229,10 @@ const edith = (): Edith => ({ url: app.edithUrl || EDITH_DEFAULT_URL, code: app.
 
 // A copy of each screen for the mirror page on the Mac (phone setting, off by default).
 const mirror = new Mirror((shot) => sendMirror(edith(), shot));
+
+// EDITH's answers read out loud on the phone, so they play in the AirPod (phone setting).
+const voice = new Voice((words) => speakOnMac(edith(), words));
+const talk = (words: string) => { voice.say(words).catch((err) => console.warn("EDITH voice:", err)); };
 
 const work = createWorkTickets({
   bridge: () => app.bridge,
@@ -1453,6 +1458,7 @@ async function startRecording(holdToTalk: boolean) {
     return refreshVoice();
   }
   newConversationIfDone();
+  voice.stop();             // a new question cuts the last answer short
   app.recording = true;
   app.holdToTalk = holdToTalk;
   app.chunks = [];
@@ -1518,6 +1524,7 @@ async function sendHeard() {
   try {
     const out = await ask(edith(), app.heard, app.place);
     app.log.push(`You: ${app.heard}`, `EDITH: ${out.say || "…"}`);
+    if (out.say) talk(out.say);
     app.done = out.done !== false;
     app.step = "answer";
     // Whatever was booked or added shows on the home list when we go back.
@@ -1529,6 +1536,7 @@ async function sendHeard() {
   } catch (err) {
     app.step = "error";
     app.log.push(`Couldn't reach EDITH: ${(err as Error).message}`);
+    talk("Sorry, I couldn't reach EDITH.");
   }
   app.heard = "";
   await refreshVoice();
@@ -1546,6 +1554,7 @@ async function openSpec(name: string) {
     // "Pull up a spec sheet": ask whose.
     app.wantSpecName = true;
     app.log.push(`You: ${said}`, "EDITH: Whose spec sheet?");
+    talk("Whose spec sheet?");
     app.done = false;
     app.step = "answer";
     if (app.handsFree) app.awaitUntil = Date.now() + ANSWER_WAIT_MS;
@@ -1580,6 +1589,7 @@ async function openSpec(name: string) {
 
 async function specMessage(said: string, say: string) {
   app.log.push(`You: ${said}`, `EDITH: ${say}`);
+  talk(say);
   app.done = true;
   app.step = "answer";
   if (app.handsFree) armHomeTimer();
@@ -1965,6 +1975,47 @@ function syncPhone() {
   if (pops) pops.checked = app.popups;
   const mirrorBox = document.querySelector<HTMLInputElement>("#mirror");
   if (mirrorBox) mirrorBox.checked = mirror.on;
+  syncVoicePhone();
+}
+
+function syncVoicePhone() {
+  const mode = document.querySelector<HTMLSelectElement>("#voiceMode");
+  if (mode) mode.value = voice.mode;
+  const rate = document.querySelector<HTMLSelectElement>("#voiceRate");
+  if (rate) rate.value = String(voice.rate);
+  const pick = document.querySelector<HTMLSelectElement>("#voiceName");
+  if (!pick) return;
+  const voices = voice.voices().filter((v) => /^en/i.test(v.lang));
+  const best = pickVoice(voices);
+  pick.replaceChildren(new Option(best ? `Best one (${best.name})` : "Best one", ""),
+    ...voices.map((v) => new Option(`${v.name} (${v.lang})`, v.name)));
+  pick.value = voices.some((v) => v.name === voice.voiceName) ? voice.voiceName : "";
+}
+
+function readVoicePhone() {
+  const mode = document.querySelector<HTMLSelectElement>("#voiceMode")?.value as VoiceMode;
+  voice.mode = VOICE_MODES.includes(mode) ? mode : "phone";
+  voice.voiceName = document.querySelector<HTMLSelectElement>("#voiceName")?.value || "";
+  const rate = Number(document.querySelector<HTMLSelectElement>("#voiceRate")?.value);
+  voice.rate = rate >= 0.5 && rate <= 2 ? rate : 1;
+}
+
+function wireVoicePhone() {
+  // iOS lets the page make sound only after a tap on it: any tap here counts.
+  document.addEventListener("touchend", () => voice.unlock(), { once: true });
+  document.addEventListener("click", () => voice.unlock(), { once: true });
+  if (typeof speechSynthesis !== "undefined") speechSynthesis.addEventListener?.("voiceschanged", syncVoicePhone);
+  document.querySelector<HTMLButtonElement>("#testVoice")?.addEventListener("click", async () => {
+    const note = document.querySelector<HTMLElement>("#voiceNote");
+    readVoicePhone();
+    voice.unlock();
+    if (voice.mode === "off") { if (note) note.textContent = "The voice is off."; return; }
+    if (note) note.textContent = "Talking…";
+    const who = await voice.say("This is EDITH. You'll hear my answers here.");
+    if (note) note.textContent = who === "phone" ? "That was the phone's voice."
+      : who === "mac" ? "That was the Mac's voice (the phone's didn't start)."
+      : "Nothing played. Check the volume and the Mac mini, then try again.";
+  });
 }
 
 function wirePhone() {
@@ -1986,11 +2037,16 @@ function wirePhone() {
     const mirrorOn = !!document.querySelector<HTMLInputElement>("#mirror")?.checked;
     await app.bridge?.setLocalStorage("mirror", mirrorOn ? "1" : "");
     mirror.setOn(mirrorOn && hasEdith());
+    readVoicePhone();
+    await app.bridge?.setLocalStorage("voiceMode", voice.mode);
+    await app.bridge?.setLocalStorage("voiceName", voice.voiceName);
+    await app.bridge?.setLocalStorage("voiceRate", String(voice.rate));
     if (note) note.textContent = "Saved. The glasses are updated.";
     await show(app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.page === "voice" || app.page === "detail" ? app.back : app.page);
     await Promise.all([loadData(), loadHubData()]);
   });
   wireWorkPhone();
+  wireVoicePhone();
 }
 
 // Work Tickets' own settings: the TICKETS_SECRET password and the one-time
@@ -2064,6 +2120,11 @@ async function main() {
 
   app.seen = readSeen(await bridge.getLocalStorage("seen"));
   app.popups = (await bridge.getLocalStorage("popups")) !== "0";
+  const vMode = (await bridge.getLocalStorage("voiceMode")) as VoiceMode;
+  if (VOICE_MODES.includes(vMode)) voice.mode = vMode;
+  voice.voiceName = (await bridge.getLocalStorage("voiceName")) || "";
+  const vRate = Number(await bridge.getLocalStorage("voiceRate"));
+  if (vRate >= 0.5 && vRate <= 2) voice.rate = vRate;
   syncPhone();
   work.setPassword((await bridge.getLocalStorage("workPassword")) || "");
   syncWorkPhone();
