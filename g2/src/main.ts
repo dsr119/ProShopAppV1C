@@ -842,7 +842,8 @@ function boardTexts() {
   const note = !hasEdith() ? "Set the glasses code on your phone" : app.boardError ? `Couldn't load: ${app.boardError}` : "";
   const on = (f: number) => app.focus === f;
   return [
-    { id: 1, name: "bhead", content: boardHead(app.focus, app.said), textColor: 3 },
+    // The header stays the same while the box moves (▶ and brightness show where it is), so a swipe is two calls, not three.
+    { id: 1, name: "bhead", content: app.said ? boardHead(app.focus, app.said) : "TO-DO BOARD · swipe to move · press: open", textColor: 3 },
     { id: 2, name: "strip", content: `${on(0) ? "▶ " : ""}${stripBox(app.todos, note || app.todoError)}`, textColor: on(0) ? 4 : 2 },
     ...[1, 2, 3, 4].map((f) => ({ id: 10 + f, name: `col${f}`,
       content: `${on(f) ? "▶ " : ""}${columnBox(app.board, f as Focus, note)}`, textColor: on(f) ? 4 : 2 })),
@@ -2301,13 +2302,18 @@ async function onSpecGesture(g: Gesture) {
     const next = nextSpanMode(app.spec.snapshot, app.spanMode, g === "down" ? 1 : -1);
     if (next === app.spanMode) return;
     app.spanMode = next;
-    // Only the selector and the two numbers change.
+    // Only what changed: the numbers first (what he's looking for), then the selector.
     const s = app.spec.snapshot;
-    const up = (id: number, name: string, content: string) =>
-      app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
-    await up(2, "modes", spanSelector(s, app.spanMode));
-    await up(3, "mspan", spanBox(s, "middle", app.spanMode));
-    await up(4, "rspan", spanBox(s, "ring", app.spanMode));
+    const shown = JSON.parse(app.layoutShown || "{}") as { textObject?: { containerID: number; content: string }[] };
+    const was = (id: number) => shown.textObject?.find((t) => t.containerID === id)?.content;
+    const boxes: [number, string, string][] = [[3, "mspan", spanBox(s, "middle", app.spanMode)], [4, "rspan", spanBox(s, "ring", app.spanMode)],
+      [2, "modes", spanSelector(s, app.spanMode)]];
+    await Promise.all(boxes.filter(([id, , c]) => was(id) !== c).map(([id, name, content]) => {
+      const t = shown.textObject?.find((x) => x.containerID === id);
+      if (t) t.content = content;
+      return app.bridge!.textContainerUpgrade({ containerID: id, containerName: name, content } as never);
+    }));
+    app.layoutShown = JSON.stringify(shown);
   }
 }
 
