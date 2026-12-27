@@ -3,8 +3,22 @@
 //   Hub       the time, date and glasses battery; the weather; roughly how
 //             much Anthropic API money is left (worked out on the Mac). Below:
 //             Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH.
-//             Press one to go in; double press inside an app comes back here.
-//             Double press on the hub exits. Hold anywhere: talk to EDITH.
+//             The NOW line under them: the one thing that needs Doug, or
+//             "All clear" (only when every feed answered lately).
+//             Swipe moves the ▶ ◀ marker (one text call), press goes in;
+//             double press inside an app comes back here. Double press on
+//             the hub opens the quick panel (alerts, quiet hour, head
+//             controls, hands-free, refresh, blank, exit). Hold anywhere:
+//             talk to EDITH.
+//   Grammar   the same everywhere: swipe = move, press = open/do, double =
+//             back, hold = talk to EDITH, tap-then-hold = menu. Double while
+//             recording cancels; double while EDITH thinks goes back and her
+//             answer pops up when ready.
+//   Painting  every glasses call goes through paint.ts (one at a time,
+//             newest wins, presses wait for the page they act on).
+//   Notices   postNotice() (notify.ts) is the one way anything pops up.
+//   Head      head.ts: look up while blank = the glance page; nod twice =
+//             open; tilt = back. Never sends, saves or ticks anything off.
 //   Work Tickets  the IU19 helpdesk tickets (see work/app.ts).
 //   Texts     Doug's latest iMessage conversations, from the Mac mini (see
 //             texts.ts). Press one to read it; below it, three replies EDITH
@@ -18,10 +32,12 @@
 //             late. Press one to go to it; a text opens ready to reply.
 //   Email     the last two days of email the Mac sorted, urgent first; press
 //             for the summary. Read-only.
-//   Pop-up    a text that comes in while EDITH is open pops up over the
-//             bottom of the screen for 15 seconds (not while recording,
-//             sending or changing a number): press to read and reply, double
-//             press for later. Phone setting, on by default.
+//   Pop-up    a text from a person that comes in while EDITH is open pops
+//             up over the bottom of the screen for 12 seconds (held while
+//             recording, sending, changing a number or asking EDITH): press
+//             to read and reply, hold to say a reply, double press for
+//             later. Several: "1 of 3", swipe for the next. Phone setting,
+//             on by default. Urgent email and appointments pop up too.
 //
 // Pro Shop:
 //   Dashboard the time, today's appointments, open tickets. Below them:
@@ -2679,6 +2695,12 @@ function syncPhone() {
   if (pops) pops.checked = app.popups;
   const mirrorBox = document.querySelector<HTMLInputElement>("#mirror");
   if (mirrorBox) mirrorBox.checked = mirror.on;
+  const hm = document.querySelector<HTMLSelectElement>("#headMode");
+  if (hm) hm.value = app.headMode;
+  const hs = document.querySelector<HTMLSelectElement>("#headSense");
+  if (hs) hs.value = app.headSense;
+  const hf = document.querySelector<HTMLInputElement>("#headFlip");
+  if (hf) hf.checked = app.headFlip;
   syncVoicePhone();
 }
 
@@ -2741,6 +2763,15 @@ function wirePhone() {
     const mirrorOn = !!document.querySelector<HTMLInputElement>("#mirror")?.checked;
     await app.bridge?.setLocalStorage("mirror", mirrorOn ? "1" : "");
     mirror.setOn(mirrorOn && hasEdith());
+    const hm = document.querySelector<HTMLSelectElement>("#headMode")?.value;
+    app.headMode = hm === "off" || hm === "lookup" ? hm : "all";
+    const hs = document.querySelector<HTMLSelectElement>("#headSense")?.value;
+    app.headSense = hs === "easy" || hs === "firm" ? hs : "normal";
+    app.headFlip = !!document.querySelector<HTMLInputElement>("#headFlip")?.checked;
+    await app.bridge?.setLocalStorage("headMode", app.headMode);
+    await app.bridge?.setLocalStorage("headSense", app.headSense);
+    await app.bridge?.setLocalStorage("headFlip", app.headFlip ? "1" : "");
+    syncImu();
     readVoicePhone();
     await app.bridge?.setLocalStorage("voiceMode", voice.mode);
     await app.bridge?.setLocalStorage("voiceName", voice.voiceName);
@@ -2751,6 +2782,34 @@ function wirePhone() {
   });
   wireWorkPhone();
   wireVoicePhone();
+  wireHeadTest();
+}
+
+// "Test head controls": a minute of live angles on the phone; the glasses ignore the head meanwhile.
+let headTestTimer: ReturnType<typeof setTimeout> | 0 = 0;
+function wireHeadTest() {
+  const btn = document.querySelector<HTMLButtonElement>("#testHead");
+  btn?.addEventListener("click", () => {
+    const stop = () => {
+      app.headTest = false;
+      if (headTestTimer) clearTimeout(headTestTimer);
+      headTestTimer = 0;
+      if (btn) btn.textContent = "Test head controls";
+      syncImu();
+    };
+    if (app.headTest) return stop();
+    app.headTest = true;
+    app.headFlip = !!document.querySelector<HTMLInputElement>("#headFlip")?.checked;
+    const hs = document.querySelector<HTMLSelectElement>("#headSense")?.value;
+    app.headSense = hs === "easy" || hs === "firm" ? hs : "normal";
+    head.reset();
+    headSaw = "";
+    btn.textContent = "Stop the test";
+    const box = document.querySelector<HTMLElement>("#headReadout");
+    if (box) box.textContent = "Hold still a moment, then look up, nod twice, or tilt…";
+    syncImu(true);
+    headTestTimer = setTimeout(stop, 60000);
+  });
 }
 
 // Work Tickets' own settings: the TICKETS_SECRET password and the one-time

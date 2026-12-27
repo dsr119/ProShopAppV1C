@@ -47,7 +47,23 @@
     <label for="edithUrl">EDITH Mac mini</label>
     <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
     <label class="check"><input id="popups" type="checkbox" checked /> Pop up new texts on the glasses</label>
-    <p class="small">While EDITH is open, a new text shows over whatever is on screen for 15 seconds: press to read and reply, double press for later. It's also in Alerts.</p>
+    <p class="small">While EDITH is open, a text from a person shows over whatever is on screen for 12 seconds: press to read and reply, hold to say a reply, double press for later. Several at once show "1 of 3": swipe for the next. Group texts and short codes only count on the Alerts icon. Nothing pops up while you're recording, sending, changing a number or talking to EDITH; it waits until you're done (after 10 minutes it just stays in Alerts). Urgent email and an appointment in 15 minutes pop up too. The quick panel (double press on the home screen) has "Quiet for 1 hour".</p>
+    <label for="headMode">Head controls</label>
+    <select id="headMode">
+      <option value="all">Everything: look up, nod, tilt</option>
+      <option value="lookup">Look up only</option>
+      <option value="off">Off</option>
+    </select>
+    <label for="headSense">How big a move it takes</label>
+    <select id="headSense">
+      <option value="easy">Small moves (easy)</option>
+      <option value="normal" selected>Normal</option>
+      <option value="firm">Big moves only (firm)</option>
+    </select>
+    <label class="check"><input id="headFlip" type="checkbox" /> Flip up and down (if looking up reads as looking down)</label>
+    <button id="testHead" type="button">Test head controls</button>
+    <div id="headReadout" class="small"></div>
+    <p class="small">While the glasses are blank, look up to see the time, weather and what's next; look back down and it blanks again. Nod twice (down and back, down and back) to open a pop-up, go to the next part of a spec sheet, or close EDITH's answer. Tilt an ear to your shoulder and back to go back, say "later" to a pop-up, or stop a hands-free countdown. Head moves never send, save or tick anything off. A head shake can't be seen (the glasses only sense which way is down, not turning). The test shows the angles live for a minute and what it saw; the glasses ignore your head while it runs.</p>
     <label for="voiceMode">Read EDITH's answers out loud</label>
     <select id="voiceMode">
       <option value="phone">Yes, in the phone's voice</option>
@@ -86,11 +102,13 @@
   <ul>
     <li>Once: in the Even app, find the setting that picks which plugins show in the glasses' menu, and turn EDITH on. Keep the Even app and Tailscale running on the phone.</li>
     <li>Then on the glasses: open the glasses menu, pick EDITH. The phone can stay in your pocket.</li>
-    <li>Double press on the home screen to close it.</li>
+    <li>To close it: double press on the home screen (the quick panel opens), then Exit EDITH.</li>
   </ul>
   <h2>How it works</h2>
   <ul>
-    <li>Home screen: the time, the glasses battery, the weather where you are, and roughly how much Anthropic API money is left. Below are the apps, with a number for what's new. Swipe to move the ring, press to go in, double press inside an app to come back.</li>
+    <li>Home screen: the time, the glasses battery, the weather where you are, and roughly how much Anthropic API money is left. Under them, the NOW line: the one thing that needs you, or "All clear" (or which feed is offline). Below are the apps, with a number for what's new. Swipe to move the ▶ ◀ marker, press to go in, double press inside an app to come back.</li>
+    <li>Everywhere the same: swipe moves, press opens or does, double press goes back, hold talks to EDITH, tap then hold opens the menu. Double press while recording cancels it; double press while EDITH thinks takes you back, and her answer pops up when it's ready.</li>
+    <li>Quick panel (double press on the home screen): Alerts, Quiet for 1 hour, Head controls on/off, Hands-free on/off, Refresh everything, Blank the screen, Exit EDITH.</li>
     <li>Alerts: everything that needs you in one list. New texts, texts you haven't answered (shop customers after an hour, others after four), urgent email, the next appointment, to-dos due today or late. Press one to go to it; a text opens ready to reply. In a text, "No reply needed" takes it off the list.</li>
     <li>Texts: press a conversation, pick one of EDITH's reply ideas or hold and say your own. The exact words show with who they go to; nothing is sent until you press.</li>
     <li>Email: what your Mac has sorted in the last two days, urgent first. Read-only. Hold and say "read email" and its number for more.</li>
