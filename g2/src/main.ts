@@ -84,6 +84,7 @@ import { GATE_DEFAULT, GATE_WHEEL, SwipeGate } from "./gate";
 import { nowLine, type Feed } from "./now";
 import { CLOCK_H, CLOCK_W, NOTICE_ICON, TILE_H, TILE_W, clockBytes, noticeIconBytes, tileBytes } from "./icons";
 import { HeadDetector, type HeadEvent, type HeadSense } from "./head";
+import { Ticker, countdownBar, levelBar, pcmLevel, thinkingDots } from "./motion";
 import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
   type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
@@ -174,6 +175,10 @@ const app = {
   heard: "",
   done: true,
   log: [] as string[],      // this conversation, newest last, for the voice page
+  levels: [] as number[],   // how loud the mic was, window by window, for the level bar
+  convoSeq: 0,              // bumps with each new conversation, so a late answer can't land in a newer one
+  askSeq: 0,                // bumps with each question sent to EDITH
+  countdownEnd: 0,          // ms: when a hands-free command goes out
   // hands-free
   handsFree: false,
   catcher: new PhraseCatcher(),
@@ -902,15 +907,16 @@ function detailPage() {
 const POP_CHARS = 230;
 function voiceText(): string {
   let convo = app.log.slice(-2).join("\n");
+  const busyFor = Date.now() - motion.since;
   const prompt = {
     listening: (app.wantSpecName ? "Spec sheet: say the bowler's name\n" : "")
-      + (app.holdToTalk ? "● Listening… release to send" : "● Listening… press when done"),
-    hearing: "Hearing that…",
+      + `${app.holdToTalk ? "● Listening… release to send" : "● Listening… press when done"}  ${levelBar(app.levels)}\nDouble: cancel`,
+    hearing: `Hearing that  ${thinkingDots(motion.tick, busyFor)}`,
     waiting: "● EDITH is listening…",
     confirm: app.countdown > 0
-      ? `"${app.heard}"\n\nSending in ${app.countdown}… · Press: send now · Double: stop`
+      ? `"${app.heard}"\n\n${countdownBar(app.countdownEnd - Date.now(), COUNTDOWN * 1000)} Press: send now · Double: stop`
       : `"${app.heard}"\n\nPress: send · Hold: say again · Double: drop it`,
-    thinking: `"${app.heard}"\n\nEDITH is on it…`,
+    thinking: `"${app.heard}"\n\nEDITH is on it  ${thinkingDots(motion.tick, busyFor)}\nDouble: go back, the answer pops up`,
     answer: !app.done
       ? (app.handsFree ? "Just answer, or hold to talk" : "Hold to answer")
       : (app.handsFree ? 'Press: back · "Hey EDITH" for more' : "Press: back · Hold: something else"),
@@ -1263,6 +1269,7 @@ async function show(page: Page) {
   app.page = page;
   app.layoutShown = "";
   app.staleTitle = "";
+  if (page !== "voice" && page !== "textsend") motion.stop();
   app.dashTexts = [];
   if (page === "work") return work.redraw();
   if (page === "hub") {
@@ -1325,10 +1332,38 @@ function keepShown() {
 function restoreShown(k: ReturnType<typeof keepShown>) { Object.assign(app, k); }
 
 // Voice page updates in place: no flicker while the conversation moves on.
+// refreshVoice() brings the pop-up up if it isn't; paintVoice() only redraws
+// it when it's already on screen (for motion frames, countdown ticks and
+// late answers, which must never pull Doug back to EDITH).
 async function refreshVoice() {
   if (!app.bridge) return;
+  syncMotion();
   if (app.page !== "voice") return show("voice");
   await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+}
+
+async function paintVoice() {
+  if (!app.bridge || app.page !== "voice" || app.asleep) return;
+  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+}
+
+// The one timer behind the moving bits; any page or step change re-decides it.
+const motion = new Ticker();
+function syncMotion() {
+  const sendListening = app.page === "textsend" && app.sendStep === "listening";
+  const mode = sendListening ? "send-listen"
+    : app.page !== "voice" || app.asleep ? ""
+    : app.step === "listening" ? "listen"
+    : app.step === "hearing" || app.step === "thinking" ? `think-${app.step}`
+    : app.step === "confirm" && app.countdown > 0 ? "countdown" : "";
+  if (!mode) { motion.stop(); return; }
+  // 4 frames a second at most for the level bar and the countdown, 2.5 for the dots.
+  const every = mode.startsWith("think") ? 400 : 250;
+  motion.start(mode, every, () => {
+    if (mode === "send-listen") { if (app.page === "textsend") refreshSendFrame(); else motion.stop(); return; }
+    if (app.page !== "voice") { motion.stop(); return; }
+    paintVoice().catch(() => {});
+  });
 }
 
 // The dashboard updates in place every minute: the clock and both boxes.
@@ -1491,7 +1526,13 @@ function chatPage() {
   };
 }
 
-const sendContent = () => fitPage(sendText(app.sendStep, app.draft.name || app.convo?.name || "", app.draft.text, app.sendNote, app.holdToTalk));
+const sendContent = () => fitPage(sendText(app.sendStep, app.draft.name || app.convo?.name || "", app.draft.text, app.sendNote, app.holdToTalk)
+  + (app.sendStep === "listening" ? `  ${levelBar(app.levels)}\nDouble: cancel` : ""));
+
+function refreshSendFrame() {
+  if (!app.bridge || app.page !== "textsend" || app.asleep) return;
+  app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendContent() } as never).catch(() => {});
+}
 
 function textSendPage() {
   return { containerTotalNum: 1, textObject: [text(7, "send", 0, H, sendContent(), 1)], menuObject: menu() };
@@ -1500,7 +1541,8 @@ function textSendPage() {
 async function refreshSend(step?: SendStep) {
   if (step) app.sendStep = step;
   if (!app.bridge) return;
-  if (app.page !== "textsend") return show("textsend");
+  if (app.page !== "textsend") { await show("textsend"); return syncMotion(); }
+  syncMotion();
   await app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendContent() } as never);
 }
 
@@ -1620,6 +1662,8 @@ async function startDictation(holdToTalk: boolean) {
   app.holdToTalk = holdToTalk;
   app.chunks = [];
   app.bytes = 0;
+  app.levels = [];
+  syncImu();
   app.draft = { token: "", name: app.convo.name, text: "" };
   await refreshSend("listening");
   if (!app.handsFree) await app.bridge.audioControl(true, AudioInputSource.Glasses);
@@ -1854,7 +1898,13 @@ async function openNotice(n: Notice) {
     const c = app.chats?.find((x) => x.id === n.chatId);
     return c ? openChat(c, "notice") : openTexts();
   }
-  if (n.kind === "edith") { app.step = "answer"; app.done = true; return show("voice"); }
+  if (n.kind === "edith") {
+    const d = n.data as { asked: string; said: string } | undefined;
+    if (d && !app.log.includes(`EDITH: ${d.said}`)) { app.log = [`You: ${d.asked}`, `EDITH: ${d.said}`]; app.convoSeq++; }
+    if (app.step === "thinking" || app.step === "hearing") { /* a newer question is still on its way */ } else app.step = "answer";
+    app.done = true;
+    return show("voice");
+  }
   if (n.kind === "mail" && n.data) { app.detail = mailDetail(n.data as MailItemLike); return show("detail"); }
   app.detail = typeof n.data === "string" ? n.data : `${n.who}\n\n${n.body}`;
   return show("detail");
@@ -2002,7 +2052,7 @@ async function checkWish() {
 // ---------------------------------------------------------------------------
 
 function newConversationIfDone() {
-  if (app.done) app.log = [];
+  if (app.done) { app.log = []; app.convoSeq++; }
 }
 
 async function startRecording(holdToTalk: boolean) {
@@ -2020,7 +2070,9 @@ async function startRecording(holdToTalk: boolean) {
   app.holdToTalk = holdToTalk;
   app.chunks = [];
   app.bytes = 0;
+  app.levels = [];
   app.step = "listening";
+  syncImu();
   await refreshVoice();
   // In hands-free the mic is already open; the same stream is used.
   if (!app.handsFree) await app.bridge.audioControl(true, AudioInputSource.Glasses);
@@ -2040,6 +2092,7 @@ async function stopRecording() {
   await refreshVoice();
   try {
     const out = await transcribe(edith(), toBase64(app.chunks));
+    if (app.page !== "voice") { app.step = "answer"; app.chunks = []; return; }   // he went back meanwhile
     // People say the name while holding too; it isn't part of the request.
     const words = out.heard || "";
     const w = wakeSplit(words);
@@ -2057,6 +2110,22 @@ async function stopRecording() {
   }
   app.chunks = [];
   await refreshVoice();
+}
+
+/** Double while recording: changed his mind, nothing is sent. */
+async function cancelRecording() {
+  if (!app.recording) return;
+  const dictating = app.dictating;
+  app.recording = false;
+  app.dictating = false;
+  app.chunks = [];
+  app.bytes = 0;
+  app.catcher.reset();
+  if (!app.handsFree) await app.bridge?.audioControl(false);
+  if (dictating) return show("chat");
+  app.step = "answer";
+  app.wantSpecName = false;
+  return app.log.length ? refreshVoice() : show(app.back);
 }
 
 async function sendHeard() {
@@ -2077,13 +2146,26 @@ async function sendHeard() {
   const name = app.wantSpecName ? specRequest(`spec sheet ${app.heard}`) : specRequest(app.heard);
   if (name !== null) return openSpec(name);
   app.step = "thinking";
+  const askId = ++app.askSeq, convo = app.convoSeq, asked = app.heard;
   await refreshVoice();
   try {
     const out = await ask(edith(), app.heard, app.place);
-    app.log.push(`You: ${app.heard}`, `EDITH: ${out.say || "…"}`);
+    // A newer question, or a newer conversation, took its place: it only pops up.
+    if (askId !== app.askSeq || convo !== app.convoSeq) {
+      if (out.say) { talk(out.say); postEdithAnswer(askId, asked, out.say); }
+      return;
+    }
+    app.log.push(`You: ${asked}`, `EDITH: ${out.say || "…"}`);
     if (out.say) talk(out.say);
     app.done = out.done !== false;
     app.step = "answer";
+    // He went back while she worked: the answer arrives as a pop-up (and is still spoken).
+    if (app.page !== "voice") {
+      app.heard = "";
+      if (out.say) postEdithAnswer(askId, asked, out.say);
+      if (app.done) loadData(false);
+      return;
+    }
     // Whatever was booked or added shows on the home list when we go back.
     if (app.done) loadData(false);
     if (app.handsFree) {
@@ -2091,12 +2173,17 @@ async function sendHeard() {
       else armHomeTimer();
     }
   } catch (err) {
+    if (askId !== app.askSeq || convo !== app.convoSeq) return;
     app.step = "error";
     app.log.push(`Couldn't reach EDITH: ${(err as Error).message}`);
     talk("Sorry, I couldn't reach EDITH.");
   }
   app.heard = "";
-  await refreshVoice();
+  await paintVoice();
+}
+
+function postEdithAnswer(askId: number, asked: string, said: string) {
+  postNotice({ key: `e:${askId}:${Date.now()}`, kind: "edith", who: "EDITH", body: said, at: Date.now(), level: "now", data: { asked, said } });
 }
 
 // ---------------------------------------------------------------------------
@@ -2218,11 +2305,12 @@ async function confirmThenSend(words: string) {
   app.heard = words;
   app.step = "confirm";
   app.countdown = COUNTDOWN;
+  app.countdownEnd = Date.now() + COUNTDOWN * 1000;
   await refreshVoice();
   app.countdownTimer = setInterval(() => {
     app.countdown -= 1;
     if (app.countdown <= 0) { sendHeard(); return; }
-    refreshVoice();
+    paintVoice();
   }, 1000);
 }
 
@@ -2280,6 +2368,8 @@ async function setHandsFree(on: boolean) {
 
 function onAudio(pcm: Uint8Array) {
   if (app.recording) {
+    app.levels.push(pcmLevel(pcm));
+    if (app.levels.length > 24) app.levels.splice(0, app.levels.length - 12);
     app.chunks.push(pcm);
     app.bytes += pcm.length;
     if (app.bytes >= MAX_AUDIO_BYTES) stopRecording();
@@ -2401,6 +2491,7 @@ async function handleEvent(ev: EvenHubEvent) {
     return startRecording(true);
   }
   if (g === "release") return app.holdToTalk ? stopRecording() : undefined;
+  if (app.recording && g === "double") return cancelRecording();
   if (app.recording) return g === "press" ? stopRecording() : undefined;
   if (g === "up" || g === "down") {
     // One long swipe can arrive as several events: the first acts, the rest of it is folded.
@@ -2563,6 +2654,9 @@ async function handleEvent(ev: EvenHubEvent) {
     if (g === "double" || g === "press") { app.awaitUntil = 0; app.step = "answer"; return app.log.length ? refreshVoice() : show(app.back); }
     return;
   }
+  // Leave EDITH while she works: back to where he was; her answer pops up when it's ready.
+  if (app.step === "thinking" && g === "double") return show(app.back);
+  if (app.step === "hearing" && g === "double") { app.step = "answer"; return show(app.back); }
   if (app.step === "thinking" || app.step === "hearing") return;
   if (g === "press" && (app.done || app.step === "error")) return show(app.back);
   if (g === "double") { app.awaitUntil = 0; return show(app.back); }   // the conversation waits; holding again carries on
