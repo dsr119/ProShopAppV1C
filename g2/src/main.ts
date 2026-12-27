@@ -384,7 +384,7 @@ const hubNow = () => {
 // two rows of four round app icons. The icons are two pictures that don't
 // depend on which one is picked; the pick is the ▶ ◀ marker, a text box of
 // four lines over them, so a swipe is one text call. When the pick has
-// rested 400 ms, the picked circle brightens ("settles"). The time box takes
+// rested 400 ms, the picked circle brightens ("settles"). The marker box takes
 // the touches (a swipe on text that can't scroll comes in as up or down).
 const HUB = { time: 1, status: 2, now: 3, mark: 4, img: [10, 11] };
 function hubPage() {
@@ -395,20 +395,26 @@ function hubPage() {
   if (app.hubPlain) return plainHubPage();
   app.hubTexts = [hubTime(), hubStatus(), hubNow(), hubMarker(app.hubSel)];
   const box = (id: number, name: string, x: number, content: string, capture: number) => ({
+    // Three lines (81 px) plus padding and border must fit, or a swipe scrolls the box instead of moving the pick.
     xPosition: x, yPosition: 0, width: 284, height: 96, containerID: id, containerName: name, content,
-    isEventCapture: capture, borderWidth: 1, borderColor: 8, borderRadius: 8, paddingLength: 6,
+    isEventCapture: capture, borderWidth: 1, borderColor: 8, borderRadius: 8, paddingLength: 4,
   });
   return {
     containerTotalNum: 6,
+    // Every container has its own z-order (all or none), the marker on top of the pictures.
     imageObject: [0, 1].map((i) => ({
       xPosition: i * TILE_W, yPosition: H - TILE_H, width: TILE_W, height: TILE_H, containerID: HUB.img[i], containerName: `tile${i}`,
+      zOrderIndex: i,
     })),
     textObject: [
-      box(HUB.time, "htime", 0, app.hubTexts[0], 1),
-      box(HUB.status, "hstatus", 292, app.hubTexts[1], 0),
-      { ...text(HUB.now, "hnow", 100, 40, app.hubTexts[2], 0), textColor: 3, paddingLength: 6 },
-      // Over the pictures: the circles sit on its first and fourth lines.
-      { ...text(HUB.mark, "hmark", H - TILE_H + 24 - 13 - 4, 4 * 27 + 10, app.hubTexts[3], 0), paddingLength: 4 },
+      { ...box(HUB.time, "htime", 0, app.hubTexts[0], 0), zOrderIndex: 2 },
+      { ...box(HUB.status, "hstatus", 292, app.hubTexts[1], 0), zOrderIndex: 3 },
+      { ...text(HUB.now, "hnow", 100, 40, app.hubTexts[2], 0), textColor: 3, paddingLength: 6, zOrderIndex: 4 },
+      // Over the pictures: the circles sit on its first and fourth lines. It
+      // takes the touches: its lines are short and it never scrolls, so a
+      // swipe always comes in as up or down (a box that can scroll would
+      // scroll instead).
+      { ...text(HUB.mark, "hmark", H - TILE_H + 24 - 13 - 4, 4 * 27 + 10, app.hubTexts[3], 1), paddingLength: 4, zOrderIndex: 5 },
     ],
     menuObject: menu(),
   };
