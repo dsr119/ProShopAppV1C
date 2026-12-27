@@ -8,7 +8,7 @@
   "permissions": [
     {
       "name": "network",
-      "desc": "Your to-dos, texts (sending only the reply you press Send on), sorted email (read-only), credits and weather from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases; work tickets through your own Supabase function.",
+      "desc": "Your to-dos, texts (sending only the reply you press Send on), sorted email (read-only), work tickets (read-only, plus your check-offs), credits and weather from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases.",
       "whitelist": [
         "https://ngghyuvykqqklztvvmld.supabase.co",
         "https://bkvijjqhyiyfkuavmerh.supabase.co",
@@ -21,7 +21,7 @@
     },
     {
       "name": "g2-microphone",
-      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a text or a work ticket."
+      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a text."
     }
   ],
   "supported_languages": [

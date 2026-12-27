@@ -145,6 +145,9 @@ async function edith<T>(e: Edith, path: string, body?: unknown, timeoutMs = 1000
   return out;
 }
 
+/** The same call for the modules that live in folders (Work Tickets). */
+export const edithCall = edith;
+
 export async function loadTodos(e: Edith): Promise<Todo[]> {
   if (isDemo()) return demoTodos(new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
   return (await edith<{ todos: Todo[] }>(e, "/app/todos")).todos;

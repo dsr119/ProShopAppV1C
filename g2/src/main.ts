@@ -236,8 +236,10 @@ const talk = (words: string) => { voice.say(words).catch((err) => console.warn("
 
 const work = createWorkTickets({
   bridge: () => app.bridge,
+  edith: () => edith(),
+  hasEdith,
   exit: () => show("hub"),
-  micShared: () => app.handsFree,
+  active: () => app.page === "work" && !app.asleep,
   note: (msg) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; },
   changed: () => { if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
 });
@@ -2043,51 +2045,9 @@ function wirePhone() {
     await app.bridge?.setLocalStorage("voiceRate", String(voice.rate));
     if (note) note.textContent = "Saved. The glasses are updated.";
     await show(app.page === "todo" ? "todos" : app.page === "card" ? "column" : app.page === "voice" || app.page === "detail" ? app.back : app.page);
-    await Promise.all([loadData(), loadHubData()]);
+    await Promise.all([loadData(), loadHubData(), work.load(false)]);
   });
-  wireWorkPhone();
   wireVoicePhone();
-}
-
-// Work Tickets' own settings: the TICKETS_SECRET password and the one-time
-// Outlook sign-in, the same as the separate Work Tickets app had.
-function syncWorkPhone() {
-  const pw = document.querySelector<HTMLInputElement>("#workPassword");
-  if (pw && document.activeElement !== pw) pw.value = work.password;
-}
-
-function wireWorkPhone() {
-  const note = (msg: string) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; };
-  document.querySelector<HTMLFormElement>("#workSettings")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    work.setPassword(document.querySelector<HTMLInputElement>("#workPassword")?.value || "");
-    await app.bridge?.setLocalStorage("workPassword", work.password);
-    note("Saved. Loading your tickets…");
-    await work.load(app.page === "work");
-    if (!/Offline/.test(work.summary())) note("Saved. The glasses are updated.");
-  });
-  document.querySelector<HTMLButtonElement>("#connect")?.addEventListener("click", async () => {
-    try {
-      const out = await work.connectStart();
-      const box = document.querySelector<HTMLElement>("#code");
-      if (box) {
-        box.textContent = "";
-        const a = document.createElement("a");
-        a.href = out.url; a.textContent = out.url;
-        const b = document.createElement("b");
-        b.textContent = out.code;
-        box.append("Open ", a, " and enter ", b, ", sign in with your work account, then tap Done.");
-      }
-      document.querySelector<HTMLElement>("#done")!.hidden = false;
-    } catch (err) { note((err as Error).message); }
-  });
-  document.querySelector<HTMLButtonElement>("#done")?.addEventListener("click", async () => {
-    try {
-      const out = await work.connectCheck();
-      note(out.say);
-      if (out.connected) await work.load(app.page === "work");
-    } catch (err) { note((err as Error).message); }
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -2126,8 +2086,8 @@ async function main() {
   const vRate = Number(await bridge.getLocalStorage("voiceRate"));
   if (vRate >= 0.5 && vRate <= 2) voice.rate = vRate;
   syncPhone();
-  work.setPassword((await bridge.getLocalStorage("workPassword")) || "");
-  syncWorkPhone();
+  // Up to 0.9.x Work Tickets had its own password; it now goes through the Mac.
+  if (await bridge.getLocalStorage("workPassword")) await bridge.setLocalStorage("workPassword", "");
   try { app.battery = (await bridge.getDeviceInfo())?.status?.batteryLevel ?? null; } catch { /* no glasses yet */ }
   bridge.onDeviceStatusChanged((st) => {
     if (typeof st.batteryLevel === "number" && st.batteryLevel !== app.battery) { app.battery = st.batteryLevel; redrawHub(); }

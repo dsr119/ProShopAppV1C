@@ -1,111 +1,76 @@
+// Work Tickets on the glasses: the list now comes from the Mac (edith-agent
+// src/work-tickets.mjs, tested there). These check what the glasses draw.
+// Made-up tickets only: this repo is public.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTodo, detailText, noteDate, openTodo, parseTicketEmail, rowLabel, shortName, type Mail } from "../src/work/tickets.ts";
-import { demoMail, helpdeskMail } from "../src/work/demo.ts";
+import { detailText, maskSecrets, noteDate, rowLabel, shortName, shortTime, type Ticket } from "../src/work/tickets.ts";
+import { emptyRows, NOT_CONNECTED, phoneLine, problemRows, putBack, statusText, summaryText, takeOff, titleText, wrapRows, type WorkView } from "../src/work/list.ts";
+import { demoWork } from "../src/work/demo.ts";
+import { fitItem } from "../src/shop.ts";
+import type { WorkList } from "../src/work/api.ts";
 
-const ME = "dsmith@iu19.org";
-const NOW = new Date("2026-11-05T15:00:00Z");
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+const NOW = new Date("2026-12-23T19:10:00Z");   // 2:10 PM in New York
+const t = (id: number, o: Partial<Ticket> = {}): Ticket => ({ id, title: `Ticket ${id}`, state: "In Progress", requester: "Sample Teacher", type: "IT Support",
+  mine: true, note: null, opened: NOW.toISOString(), updated: NOW.toISOString(), done: false, ...o });
+const list = (o: Partial<WorkList> = {}): WorkList => ({ connected: true, at: NOW.toISOString(), mine: [t(1), t(2)], queue: [t(3, { mine: false, state: "Open" })], ...o });
+const v = (o: Partial<WorkView> = {}): WorkView => ({ hasCode: true, list: list(), loading: false, offline: false, message: "", ...o });
 
-// Shaped like the real emails (whitespace, quoting and all), with made-up people.
-const REAL_SHAPE: Mail = {
-  subject: "Re: [[TIC #1209]] Computer Issue - Computer Stuck on Loading Screens",
-  from: "IU19 Helpdesk <helpdesk@iu19.org>",
-  to: ["dsmith@iu19.org"], cc: [], date: "2026-09-22T13:13:48Z", messageId: "m1",
-  text: `﻿### Everything above this line is added to your ticket ###\r
-From: Pat Manager\r
-User: Sam Teacher\r
-\r
-Hi,\r
-\r
-Sam Teacher updated ticket 1209. The state is currently set to In Progress.\r
-You can review the note history below. To respond, answer to this email or log in to the helpdesk.\r
-From: Pat Manager <pmanager@iu19.org>\r
-Date: Tue, 22 Sep 2026 09:13:43 (UTC -04:00)\r
-We can order a new laptop. I added Amanda, thank you\r
-[cid:998775b5-8f66-45dc-975c-cb1d4bf903c9]\r
-________________________________\r
-From: IU19 Helpdesk <helpdesk@iu19.org>\r
-Sent: Tuesday, September 22, 2026 9:10 AM\r
-[newlogo.jpg]\r
-Helpdesk Solution\r
-`,
-};
-
-test("an update: ticket, state, requester and the newest note, without the quoted reply", () => {
-  const e = parseTicketEmail(REAL_SHAPE, ME)!;
-  assert.equal(e.id, 1209);
-  assert.equal(e.title, "Computer Issue - Computer Stuck on Loading Screens");
-  assert.equal(e.kind, "updated");
-  assert.equal(e.state, "In Progress");
-  assert.equal(e.requester, "Sam Teacher");
-  assert.equal(e.actor, "Pat Manager");
-  assert.equal(e.toMe, true);
-  assert.deepEqual(e.note, { author: "Pat Manager", date: "Tue, 22 Sep 2026 09:13:43 (UTC -04:00)", text: "We can order a new laptop. I added Amanda, thank you" });
-});
-
-test("opened, closed and awaiting reply", () => {
-  const opened = parseTicketEmail(helpdeskMail({ id: 7, title: "Wifi", hoursAgo: 1, event: "opened", requester: "A B", note: "down" }, NOW), ME)!;
-  assert.equal(opened.kind, "opened");
-  assert.equal(opened.state, "Open");
-  assert.equal(opened.type, "IT Support");
-  assert.equal(opened.toMe, false);   // team-wide notice
-  const closed = parseTicketEmail(helpdeskMail({ id: 7, title: "Wifi", hoursAgo: 0, event: "Closed", requester: "A B", note: "Ticket closed" }, NOW), ME)!;
-  assert.equal(closed.state, "Closed");
-  const waiting = parseTicketEmail(helpdeskMail({ id: 7, title: "Wifi", hoursAgo: 0, event: "Awaiting Reply", requester: "A B", note: "?" }, NOW), ME)!;
-  assert.equal(waiting.state, "Awaiting Reply");
-});
-
-test("out-of-office replies and other mail are skipped", () => {
-  assert.equal(parseTicketEmail({ ...REAL_SHAPE, subject: "Automatic reply: [[TIC #1362]] Printer" }, ME), null);
-  assert.equal(parseTicketEmail({ ...REAL_SHAPE, subject: "RE: Automatic reply: [[TIC #1371]] No Subject" }, ME), null);
-  assert.equal(parseTicketEmail({ ...REAL_SHAPE, subject: "Lunch?" }, ME), null);
-  assert.equal(parseTicketEmail({ ...REAL_SHAPE, text: "no event line here" }, ME), null);
-});
-
-test("cc'd on an update counts as mine", () => {
-  const e = parseTicketEmail({ ...REAL_SHAPE, to: [], cc: [ME] }, ME)!;
-  assert.equal(e.toMe, true);
-});
-
-test("the demo inbox: mine sorted, closed gone, old queue items dropped", () => {
-  const box = demoMail(NOW);
-  const events = box.mails.map((m) => parseTicketEmail(m, ME)).filter((e) => e !== null);
-  assert.equal(events.length, box.mails.length);
-  const { mine, queue } = openTodo(buildTodo(events, box.checked), NOW);
-  assert.deepEqual(mine.map((t) => t.id), [2090, 2095, 2088]);   // waiting-on-them last
-  assert.deepEqual(queue.map((t) => t.id), [2101, 2102]);         // 1990 is 9 days old
-  const printer = mine[0];
-  assert.equal(printer.state, "In Progress");
-  assert.equal(printer.note?.text, "Still offline this morning, can you come by?");
-  assert.equal(printer.replyTo, "demo-2090-3");
-});
-
-test("checked off stays off until someone writes again", () => {
-  const box = demoMail(NOW);
-  const events = box.mails.map((m) => parseTicketEmail(m, ME)).filter((e) => e !== null);
-  const later = new Date(NOW.getTime() + 60000).toISOString();
-  assert.ok(!openTodo(buildTodo(events, { 2095: later }), NOW).mine.some((t) => t.id === 2095));
-  const earlier = "2026-11-01T00:00:00Z";
-  assert.ok(openTodo(buildTodo(events, { 2095: earlier }), NOW).mine.some((t) => t.id === 2095));
-});
-
-test("a late 'opened' email doesn't reopen a ticket", () => {
-  const a = parseTicketEmail(helpdeskMail({ id: 9, title: "x", hoursAgo: 2, event: "In Progress", requester: "A B", note: "n" }, NOW), ME)!;
-  const b = parseTicketEmail(helpdeskMail({ id: 9, title: "x", hoursAgo: 1, event: "opened", requester: "A B", note: "n" }, NOW), ME)!;
-  assert.equal(buildTodo([a, b])[0].state, "In Progress");
-});
-
-test("glasses text fits", () => {
-  assert.equal(shortName("Ann Marie Levandoski"), "A. Levandoski");
-  assert.equal(shortName("febbol@dunmoresd.org"), "febbol");
+test("glasses text fits, and passwords stay hidden", () => {
+  assert.equal(shortName("Ann Example"), "A. Example");
   assert.equal(noteDate("Wed, 04 Nov 2026 08:38:54 (UTC -05:00)"), "Nov 4 8:38a");
-  assert.equal(noteDate("Wed, 04 Nov 2026 13:05:00 (UTC -05:00)"), "Nov 4 1:05p");
-  const events = demoMail(NOW).mails.map((m) => parseTicketEmail(m, ME)).filter((e) => e !== null);
-  for (const t of buildTodo(events)) {
-    assert.ok(rowLabel(t).length <= 64, rowLabel(t));
-    assert.ok(detailText(t).length <= 330);
-  }
-  const t = buildTodo(events).find((x) => x.id === 2088)!;
-  assert.equal(rowLabel(t), "2088 iPad app won't open · S. Therapist · waiting");
-  assert.match(detailText(t), /^#2088 iPad app won't open\nSpeech Therapist · Awaiting Reply\n\nSpeech Therapist, Nov 4 /);
+  const long = t(2101, { title: "A very long ticket title that goes on and on about the projector in room twelve", requester: "Sample Teacher" });
+  assert.ok(bytes(fitItem(rowLabel(long))) <= 63);
+  assert.match(rowLabel(t(5, { state: "Awaiting Reply" })), /· waiting$/);
+  const secret = t(9, { title: "Reset, pw: Tiger22", note: { author: "Helpdesk", date: "x", text: "Her password is Tiger22! ok" } });
+  assert.doesNotMatch(detailText(secret) + rowLabel(secret), /Tiger22/);
+  assert.equal(maskSecrets("PIN=1234"), "PIN=••••");
+  assert.ok(detailText(t(1, { note: { author: "Helpdesk", date: "x", text: "y".repeat(2000) } })).length <= 330);
+  assert.equal(shortTime(NOW.toISOString()), "2:10p");
+});
+
+test("title and empty list say what's going on", () => {
+  assert.equal(titleText(v()), "WORK TICKETS · 2 mine 2:10p");
+  assert.equal(statusText(v({ offline: true })), "offline · 2:10p");
+  assert.equal(statusText(v({ list: list({ stale: true }) })), "from 2:10p");
+  assert.equal(statusText(v({ list: null, loading: true })), "loading…");
+  assert.equal(statusText(v({ message: "#2 checked off" })), "#2 checked off");
+  assert.deepEqual(emptyRows(v({ hasCode: false })), ["Set the glasses code on your phone"]);
+  assert.deepEqual(emptyRows(v({ list: null })), ["Loading…"]);
+  assert.deepEqual(emptyRows(v({ list: null, offline: true })), ["Mac offline: press to try again"]);
+  assert.deepEqual(emptyRows(v({ list: { connected: false, problem: NOT_CONNECTED, mine: [], queue: [] } })), [NOT_CONNECTED]);
+  const refused = emptyRows(v({ list: { connected: false, problem: "The work mailbox refused the password. Run edith work connect again.", mine: [], queue: [] } }));
+  assert.ok(refused.length === 2 && refused.every((r) => bytes(r) <= 63), String(refused));
+  assert.deepEqual(emptyRows(v({ list: list({ mine: [], queue: [] }) })), ["Nothing open. Nice."]);
+  assert.deepEqual(problemRows(v({ list: list({ problem: "2 helpdesk emails are in Spam" }) })), ["! 2 helpdesk emails are in Spam"]);
+  assert.deepEqual(wrapRows("a b c", 3), ["a b", "c"]);
+});
+
+test("hub count and the phone's status line carry counts, never ticket text", () => {
+  assert.equal(summaryText(v()), "2 mine · 1 new");
+  assert.equal(summaryText(v({ hasCode: false })), "set up on phone");
+  assert.equal(summaryText(v({ list: { connected: false, mine: [], queue: [] } })), "set up on the Mac");
+  assert.equal(phoneLine(v()), "Connected: 2 mine, 1 new. Updated 2:10p.");
+  assert.equal(phoneLine(v({ list: { connected: false, problem: NOT_CONNECTED, mine: [], queue: [] } })), NOT_CONNECTED);
+  assert.doesNotMatch(phoneLine(v()), /Ticket 1|Sample/);
+});
+
+test("check off takes a ticket off; a refusal puts it back where it was", () => {
+  const before = list();
+  const taken = takeOff(before, 1)!;
+  assert.deepEqual(taken.list.mine.map((x) => x.id), [2]);
+  assert.deepEqual(putBack(taken.list, taken).mine.map((x) => x.id), [1, 2]);
+  const q = takeOff(before, 3)!;
+  assert.deepEqual([q.where, q.list.queue.length], ["queue", 0]);
+  // A newer list that already has it is left alone.
+  assert.deepEqual(putBack(before, taken).mine.map((x) => x.id), [1, 2]);
+  assert.equal(takeOff(before, 99), null);
+});
+
+test("the demo list works with no Mac and no network", () => {
+  const d = demoWork(NOW);
+  assert.equal(d.connected, true);
+  assert.ok(d.mine.length >= 3 && d.queue.length >= 1);
+  assert.ok([...d.mine, ...d.queue].every((x) => bytes(fitItem(rowLabel(x))) <= 63));
+  assert.ok(d.mine.every((x) => x.mine) && d.queue.every((x) => !x.mine));
 });
