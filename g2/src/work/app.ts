@@ -26,7 +26,7 @@ import { emptyRows, phoneLine, problemRows, putBack, summaryText, takeOff, title
 const W = 576, H = 288;
 const MAX_ROWS = 20;               // the firmware's list limit
 const ACTIONS = ["Check off"];
-const MESSAGE_MS = 6000;           // "✓ #2090 checked off" stays this long
+const MESSAGE_MS = 6000;           // "#2090 checked off" stays this long
 
 export type WorkGesture = "press" | "double" | "hold" | "release" | "up" | "down";
 type Page = "list" | "ticket";
@@ -173,7 +173,7 @@ export function createWorkTickets(host: WorkHost) {
     try {
       await checkOff(host.edith(), t.id);
       s.checking--;
-      say(`✓ #${t.id} checked off`, true);
+      say(`#${t.id} checked off`, true);
     } catch (err) {
       s.checking--;
       rollBack(taken);

@@ -34,7 +34,7 @@ test("title and empty list say what's going on", () => {
   assert.equal(statusText(v({ offline: true })), "offline · 2:10p");
   assert.equal(statusText(v({ list: list({ stale: true }) })), "from 2:10p");
   assert.equal(statusText(v({ list: null, loading: true })), "loading…");
-  assert.equal(statusText(v({ message: "✓ #2 checked off" })), "✓ #2 checked off");
+  assert.equal(statusText(v({ message: "#2 checked off" })), "#2 checked off");
   assert.deepEqual(emptyRows(v({ hasCode: false })), ["Set the glasses code on your phone"]);
   assert.deepEqual(emptyRows(v({ list: null })), ["Loading…"]);
   assert.deepEqual(emptyRows(v({ list: null, offline: true })), ["Mac offline: press to try again"]);

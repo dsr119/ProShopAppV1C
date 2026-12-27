@@ -12,7 +12,7 @@ export interface WorkView {
   list: WorkList | null;     // the last list the Mac sent
   loading: boolean;
   offline: boolean;          // the last try to reach the Mac failed
-  message: string;           // what just happened ("✓ #2090 checked off")
+  message: string;           // what just happened ("#2090 checked off")
 }
 
 /** Right of the title: what just happened, else how fresh the list is. */
