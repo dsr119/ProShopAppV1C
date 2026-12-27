@@ -72,13 +72,15 @@ import {
   type EvenAppBridge,
   type EvenHubEvent,
 } from "@evenrealities/even_hub_sdk";
-import { sendMirror, speakOnMac, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
+import { sendMirror, speakOnMac, ask, sendTiming, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
 import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, noticeText, readSeen, shopNowTime,
   trimSeen, type Alert, type MailInfo } from "./alerts";
-import { PhraseCatcher, wakeSplit } from "./listen";
+import { EarlyHearing, wakeSplit } from "./listen";
+import { sendPlan, type Plan } from "./confirm";
+import { newTurnId, TurnClock } from "./turns";
 import { hubGrid, moveSel, statusBox, timeBox, type HubApp, type HubInfo } from "./hub";
 import { TILE_H, TILE_W, tileBytes } from "./icons";
 import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
@@ -153,7 +155,8 @@ const app = {
   log: [] as string[],      // this conversation, newest last, for the voice page
   // hands-free
   handsFree: false,
-  catcher: new PhraseCatcher(),
+  catcher: new EarlyHearing(),
+  turnId: "",               // this spoken turn; a late transcript or answer from an older one is dropped
   busy: false,              // a phrase is being transcribed
   awaitUntil: 0,            // until then, the next phrase needs no wake word
   countdown: 0,
@@ -232,7 +235,16 @@ const mirror = new Mirror((shot) => sendMirror(edith(), shot));
 
 // EDITH's answers read out loud on the phone, so they play in the AirPod (phone setting).
 const voice = new Voice((words) => speakOnMac(edith(), words));
-const talk = (words: string) => { voice.say(words).catch((err) => console.warn("EDITH voice:", err)); };
+// How long each turn took goes to the Mac once the voice starts (or the answer shows).
+const turnClock = new TurnClock();
+const reportTurn = (turnId: string) => { const t = turnClock.report(turnId); if (t) sendTiming(edith(), { ...t }); };
+const talk = (words: string, turnId = "") => {
+  voice.say(words).then((who) => {
+    if (!turnId) return;
+    if (who) turnClock.mark(turnId, "spoke", voice.startedAt || Date.now());
+    reportTurn(turnId);
+  }).catch((err) => console.warn("EDITH voice:", err));
+};
 
 const work = createWorkTickets({
   bridge: () => app.bridge,
@@ -927,10 +939,17 @@ async function refresh(page: Page) {
 }
 
 // Voice page updates in place: no flicker while the conversation moves on.
-async function refreshVoice() {
-  if (!app.bridge) return;
-  if (app.page !== "voice") return show("voice");
-  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+// Every voice box update goes through here, one after another, and each draws
+// the state as it is when its turn comes, so a late "thinking" can't cover the answer.
+let voiceChain: Promise<unknown> = Promise.resolve();
+function refreshVoice(): Promise<void> {
+  const run: Promise<void> = voiceChain.then(async () => {
+    if (!app.bridge) return;
+    if (app.page !== "voice") { await show("voice"); return; }
+    await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+  });
+  voiceChain = run.catch(() => {});
+  return run;
 }
 
 // The dashboard updates in place every minute: the clock and both boxes.
@@ -1461,46 +1480,77 @@ async function startRecording(holdToTalk: boolean) {
   }
   newConversationIfDone();
   voice.stop();             // a new question cuts the last answer short
+  app.turnId = newTurnId();
+  turnClock.begin(app.turnId);
   app.recording = true;
   app.holdToTalk = holdToTalk;
   app.chunks = [];
   app.bytes = 0;
   app.step = "listening";
-  await refreshVoice();
+  // The mic opens first, without waiting for the screen, so the first words aren't lost.
   // In hands-free the mic is already open; the same stream is used.
-  if (!app.handsFree) await app.bridge.audioControl(true, AudioInputSource.Glasses);
+  const mic = app.handsFree ? Promise.resolve(true) : app.bridge.audioControl(true, AudioInputSource.Glasses);
+  await Promise.all([mic, refreshVoice()]);
+}
+
+// When the words go: at once for a question that changes nothing, otherwise
+// after a press (hold-to-talk) or a countdown (hands-free), as before.
+function planFor(words: string, handsFree: boolean): Plan {
+  const later: Plan = handsFree ? COUNTDOWN : "press";
+  // A spoken change to an open sheet keeps its confirm step.
+  if (sheetOpen() && !app.wantSpecName
+    && (app.changeAsked || spokenChange(words, app.spec!.snapshot, currentPart(), app.spanMode))) return later;
+  // Showing a spec sheet changes nothing.
+  if (app.wantSpecName || specRequest(words) !== null) return "now";
+  return sendPlan(words, { answering: !app.done, handsFree });
 }
 
 async function stopRecording() {
   if (!app.bridge || !app.recording) return;
   if (app.dictating) return stopDictation();
+  const turnId = app.turnId;
+  // This recording's audio is taken now: audio that arrives after the release isn't part of it.
+  const chunks = app.chunks;
+  const bytes = app.bytes;
+  app.chunks = [];
+  app.bytes = 0;
   app.recording = false;
-  if (!app.handsFree) await app.bridge.audioControl(false);
+  turnClock.mark(turnId, "release");
+  const micOff = app.handsFree ? Promise.resolve(true) : app.bridge.audioControl(false);
+  micOff.catch((err: unknown) => console.warn("Mic off:", err));
   app.catcher.reset();
-  if (app.bytes < 8000 && !isDemo()) {   // under a quarter second: a slip, not speech
+  if (bytes < 8000 && !isDemo()) {   // under a quarter second: a slip, not speech
     app.step = "answer";
     return app.log.length ? refreshVoice() : show(app.back);
   }
   app.step = "hearing";
-  await refreshVoice();
+  // The mic closing, the "Hearing that…" box and the words all start together; only the words are waited for.
+  refreshVoice().catch((err) => console.warn("Voice box:", err));
+  let words = "";
+  let failed = "";
   try {
-    const out = await transcribe(edith(), toBase64(app.chunks));
-    // People say the name while holding too; it isn't part of the request.
-    const words = out.heard || "";
-    const w = wakeSplit(words);
-    app.heard = w.woke ? w.rest : words;
-    if (!app.heard) {
-      app.step = "error";
-      app.log.push("I didn't catch that.");
-    } else {
-      app.step = "confirm";
-      app.countdown = 0;
-    }
+    words = (await transcribe(edith(), toBase64(chunks), { turn: turnId })).heard || "";
   } catch (err) {
-    app.step = "error";
-    app.log.push(`Couldn't reach EDITH: ${(err as Error).message}`);
+    failed = (err as Error).message;
   }
-  app.chunks = [];
+  if (turnId !== app.turnId) return;   // Doug is already saying something else
+  turnClock.mark(turnId, "heard");
+  if (failed) {
+    app.step = "error";
+    app.log.push(`Couldn't reach EDITH: ${failed}`);
+    return refreshVoice();
+  }
+  // People say the name while holding too; it isn't part of the request.
+  const w = wakeSplit(words);
+  app.heard = w.woke ? w.rest : words;
+  if (!app.heard) {
+    app.step = "error";
+    app.log.push("I didn't catch that.");
+    return refreshVoice();
+  }
+  if (planFor(app.heard, false) === "now") return sendHeard();
+  app.step = "confirm";
+  app.countdown = 0;
   await refreshVoice();
 }
 
@@ -1521,12 +1571,22 @@ async function sendHeard() {
   // Spec sheets are looked up right here, not by EDITH.
   const name = app.wantSpecName ? specRequest(`spec sheet ${app.heard}`) : specRequest(app.heard);
   if (name !== null) return openSpec(name);
+  const turnId = app.turnId;
+  const said = app.heard;
+  turnClock.mark(turnId, "sent");
   app.step = "thinking";
-  await refreshVoice();
+  refreshVoice().catch((err) => console.warn("Voice box:", err));   // the question doesn't wait for the screen
   try {
-    const out = await ask(edith(), app.heard, app.place);
-    app.log.push(`You: ${app.heard}`, `EDITH: ${out.say || "…"}`);
-    if (out.say) talk(out.say);
+    const out = await ask(edith(), said, app.place, { turn: turnId });
+    if (turnId !== app.turnId) {
+      // Doug started talking again meanwhile: the answer joins the conversation but doesn't take over the screen.
+      app.log.push(`You: ${said}`, `EDITH: ${out.say || "…"}`);
+      return;
+    }
+    turnClock.mark(turnId, "answer");
+    app.log.push(`You: ${said}`, `EDITH: ${out.say || "…"}`);
+    if (out.say) talk(out.say, turnId);
+    else reportTurn(turnId);
     app.done = out.done !== false;
     app.step = "answer";
     // Whatever was booked or added shows on the home list when we go back.
@@ -1536,6 +1596,7 @@ async function sendHeard() {
       else armHomeTimer();
     }
   } catch (err) {
+    if (turnId !== app.turnId) return;
     app.step = "error";
     app.log.push(`Couldn't reach EDITH: ${(err as Error).message}`);
     talk("Sorry, I couldn't reach EDITH.");
@@ -1659,10 +1720,10 @@ function armHomeTimer() {
 }
 
 // Show the words, count down, then send. Double press stops it.
-async function confirmThenSend(words: string) {
+async function confirmThenSend(words: string, seconds = COUNTDOWN) {
   app.heard = words;
   app.step = "confirm";
-  app.countdown = COUNTDOWN;
+  app.countdown = seconds;
   await refreshVoice();
   app.countdownTimer = setInterval(() => {
     app.countdown -= 1;
@@ -1676,12 +1737,14 @@ async function confirmThenSend(words: string) {
 const listening = () => app.handsFree && !app.recording && !app.busy
   && !["hearing", "confirm", "thinking"].includes(app.step);
 
-async function onPhrase(chunks: Uint8Array[]) {
+async function onPhrase(chunks: Uint8Array[], guess: Promise<string> | null = null) {
   app.busy = true;
+  const endedAt = Date.now();
+  const before = app.turnId;
   try {
-    const out = await transcribe(edith(), toBase64(chunks));
-    const words = out.heard || "";
-    if (!words) return;
+    // The words may already be on their way (worked out at the first 500 ms of quiet).
+    const words = guess ? await guess : (await transcribe(edith(), toBase64(chunks))).heard || "";
+    if (!words || app.recording || app.turnId !== before) return;   // a hold started meanwhile
     const awaiting = Date.now() < app.awaitUntil;
     const w = wakeSplit(words);
     if (!w.woke && !awaiting) return;   // talk that isn't for EDITH
@@ -1697,7 +1760,18 @@ async function onPhrase(chunks: Uint8Array[]) {
     if (!awaiting) newConversationIfDone();
     app.awaitUntil = 0;
     armSleep();
-    await confirmThenSend(command);
+    app.turnId = newTurnId();
+    const spokenMs = (chunks.reduce((n, c) => n + c.length, 0) / 32000) * 1000;
+    turnClock.begin(app.turnId, endedAt - spokenMs);
+    turnClock.mark(app.turnId, "release", endedAt - HANDS_FREE_QUIET_MS);
+    turnClock.mark(app.turnId, "heard");
+    const plan = planFor(command, true);
+    if (plan === "now") {
+      app.heard = command;
+      sendHeard().catch((err) => console.warn("EDITH:", err));
+      return;
+    }
+    await confirmThenSend(command, typeof plan === "number" ? plan : COUNTDOWN);
   } catch (err) {
     console.warn("Hands-free phrase not heard:", (err as Error).message);
   } finally {
@@ -1705,6 +1779,10 @@ async function onPhrase(chunks: Uint8Array[]) {
     app.catcher.reset();
   }
 }
+
+// An early guess at a hands-free phrase's words, started before the pause is over.
+let earlyGuess: { id: number; words: Promise<string> } | null = null;
+const HANDS_FREE_QUIET_MS = 900;
 
 async function setHandsFree(on: boolean) {
   if (!app.bridge) return;
@@ -1731,8 +1809,23 @@ function onAudio(pcm: Uint8Array) {
     return;
   }
   if (!listening()) return;
-  const phrase = app.catcher.feed(pcm);
-  if (phrase) onPhrase(phrase);
+  const step = app.catcher.feed(pcm);
+  if (!step) return;
+  if ("early" in step) {
+    app.catcher.inFlight = true;
+    const words = transcribe(edith(), toBase64(step.early)).then((o) => o.heard || "")
+      .finally(() => { app.catcher.inFlight = false; });
+    words.catch(() => {});   // used, or thrown away, below
+    earlyGuess = { id: step.id, words };
+    return;
+  }
+  if ("drop" in step) {
+    if (earlyGuess?.id === step.drop) earlyGuess = null;   // Doug kept talking
+    return;
+  }
+  const guess = step.useEarly !== null && earlyGuess?.id === step.useEarly ? earlyGuess.words : null;
+  earlyGuess = null;
+  onPhrase(step.done, guess);
 }
 
 // ---------------------------------------------------------------------------

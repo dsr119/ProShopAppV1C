@@ -185,20 +185,31 @@ export async function screenWish(e: Edith): Promise<ScreenWish> {
 // Even", which keeps track of the conversation itself.
 let demoHolds = 0;
 
-export async function transcribe(e: Edith, audio: string): Promise<{ heard?: string }> {
+// Optional extras for the bridge; an older bridge ignores them. `turn` ties the
+// recording to its timing line on the Mac.
+export interface ListenOptions { turn?: string }
+
+export async function transcribe(e: Edith, audio: string, opts: ListenOptions = {}): Promise<{ heard?: string }> {
   if (isDemo()) {
     // &heard=a|b|c: the first hold hears a, the next b, and so on (the last one repeats).
     const said = (new URLSearchParams(location.search).get("heard") || "").split("|").filter(Boolean);
     const heard = said[Math.min(demoHolds++, said.length - 1)];
     return { heard: heard || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
   }
-  return edith(e, "/app/listen", { audio }, 20000);
+  return edith(e, "/app/listen", { audio, ...opts }, 20000);
 }
 
-export async function ask(e: Edith, text: string, location: Place): Promise<{ say?: string; done?: boolean }> {
+export async function ask(e: Edith, text: string, location: Place, opts: { turn?: string } = {}): Promise<{ say?: string; done?: boolean }> {
   if (isDemo()) return { say: "Done: plug thumb on Sample Bowler's Storm NU Blue.", done: true };
   // The bridge itself answers within 22 seconds ("On it", with the rest sent to the phone).
-  return edith(e, "/app/ask", { text, location }, 35000);
+  return edith(e, "/app/ask", { text, location, ...opts }, 35000);
+}
+
+// How long a turn took, for the Mac's bridge.log. Numbers only; fire and
+// forget (an older bridge answers 404, which is fine).
+export function sendTiming(e: Edith, t: Record<string, number | string>): void {
+  if (isDemo() || !e.code) return;
+  edith(e, "/app/timing", t, 5000).catch(() => {});
 }
 
 // The hub's home screen: API credits left, the weather where the phone is,
