@@ -981,6 +981,7 @@ function pageLayout(page: Page): Layout | null {
 }
 
 function voicePage(content = voiceText()): Layout {
+  voiceShown = content;
   const pop = { xPosition: POP.x, yPosition: POP.y, width: POP.w, height: POP.h, containerID: POP.id, containerName: POP.name,
     content, isEventCapture: 1, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 8 };
   return overPage([pop], []);
@@ -1355,12 +1356,17 @@ async function refreshVoice() {
   if (!app.bridge) return;
   syncMotion();
   if (app.page !== "voice") return show("voice");
-  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+  voiceShown = voiceText();
+  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceShown } as never);
 }
 
+let voiceShown = "";   // the pop-up's words as last sent: a frame that changes nothing sends nothing
 async function paintVoice() {
   if (!app.bridge || app.page !== "voice" || app.asleep) return;
-  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content: voiceText() } as never);
+  const content = voiceText();
+  if (content === voiceShown) return;
+  voiceShown = content;
+  await app.bridge.textContainerUpgrade({ containerID: POP.id, containerName: POP.name, content } as never);
 }
 
 // The one timer behind the moving bits; any page or step change re-decides it.
@@ -1545,13 +1551,18 @@ function chatPage() {
 const sendContent = () => fitPage(sendText(app.sendStep, app.draft.name || app.convo?.name || "", app.draft.text, app.sendNote, app.holdToTalk)
   + (app.sendStep === "listening" ? `  ${levelBar(app.levels)}\nDouble: cancel` : ""));
 
+let sendShown = "";
 function refreshSendFrame() {
   if (!app.bridge || app.page !== "textsend" || app.asleep) return;
-  app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendContent() } as never).catch(() => {});
+  const content = sendContent();
+  if (content === sendShown) return;
+  sendShown = content;
+  app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content } as never).catch(() => {});
 }
 
 function textSendPage() {
-  return { containerTotalNum: 1, textObject: [text(7, "send", 0, H, sendContent(), 1)], menuObject: menu() };
+  sendShown = sendContent();
+  return { containerTotalNum: 1, textObject: [text(7, "send", 0, H, sendShown, 1)], menuObject: menu() };
 }
 
 async function refreshSend(step?: SendStep) {
@@ -1559,7 +1570,8 @@ async function refreshSend(step?: SendStep) {
   if (!app.bridge) return;
   if (app.page !== "textsend") { await show("textsend"); return syncMotion(); }
   syncMotion();
-  await app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendContent() } as never);
+  sendShown = sendContent();
+  await app.bridge.textContainerUpgrade({ containerID: 7, containerName: "send", content: sendShown } as never);
 }
 
 async function loadChatsData(redraw = true) {
@@ -2502,10 +2514,7 @@ async function handleEvent(ev: EvenHubEvent) {
     return startDictation(true);
   }
   if (g === "hold" && app.page === "textsend") return;
-  if (g === "hold") {
-    if (app.page !== "voice") await show("voice");
-    return startRecording(true);
-  }
+  if (g === "hold") return startRecording(true);   // brings the pop-up up already listening: one call
   if (g === "release") return app.holdToTalk ? stopRecording() : undefined;
   if (app.recording && g === "double") return cancelRecording();
   if (app.recording) return g === "press" ? stopRecording() : undefined;
