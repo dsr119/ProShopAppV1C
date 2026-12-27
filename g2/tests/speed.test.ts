@@ -249,3 +249,28 @@ test("a turn's timing is whole ms, sent once, and an older turn's marks are igno
   assert.equal(c.report("t2"), null, "no answer, nothing to send");
   assert.equal(c.report("t1"), null, "an older turn");
 });
+
+test("a question that is really a request still waits for a press", () => {
+  for (const w of ["What about Friday at 5 for Mike?", "Do we schedule Mike for Friday", "Is there room to drill Mike's ball Friday, log it"]) {
+    assert.equal(sendPlan(w), "press", w);
+  }
+  assert.equal(sendPlan("What's my schedule today?"), "now");
+});
+
+test("an empty voice list isn't remembered: iOS loads its voices late", async () => {
+  const picked: string[] = [];
+  let voices: { name: string; lang: string }[] = [];
+  const g = globalThis as Record<string, unknown>;
+  const before = { window: g.window, SpeechSynthesisUtterance: g.SpeechSynthesisUtterance };
+  g.SpeechSynthesisUtterance = class { voice: { name: string } | null = null; onstart = () => {}; };
+  g.window = { speechSynthesis: { speaking: false, pending: false, cancel() {}, getVoices: () => voices,
+    speak(u: { voice: { name: string } | null; onstart: () => void }) { picked.push(u.voice?.name || "none"); u.onstart(); } } };
+  try {
+    const v = new Voice(async () => "");
+    v.voiceName = "Ava";
+    await v.say("one");
+    voices = [{ name: "Samantha", lang: "en-US" }, { name: "Ava", lang: "en-US" }];
+    await v.say("two");
+    assert.deepEqual(picked, ["none", "Ava"]);
+  } finally { Object.assign(g, before); }
+});

@@ -92,7 +92,12 @@ export class Voice {
       this.listening = true;
       s.addEventListener("voiceschanged", () => { this.picked = null; });
     }
-    if (this.picked === null) this.picked = pickVoice(s.getVoices(), this._voiceName);
+    if (this.picked === null) {
+      // iOS hands out an empty list until its voices load, and may never say when they have: ask again next time.
+      const voices = s.getVoices();
+      if (!voices.length) return undefined;
+      this.picked = pickVoice(voices, this._voiceName);
+    }
     return this.picked;
   }
 

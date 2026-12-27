@@ -17,14 +17,15 @@ const QUESTION = /^(?:what(?:'s|s| is| are)?|who(?:'s|s)?|when(?:'s|s)?|where(?:
 const CHANGE = new RegExp(String.raw`\b(?:${[
   "book", "make", "add", "create", "change", "move", "resched\\w*", "cancel", "delete", "remove", "mark", "set",
   "send", "text", "email", "reply", "message", "put", "start", "finish", "close", "assign", "update", "undo",
+  "schedule", "reserve", "drill(?! (?:sheet|press))", "plug", "log", "note", "save", "swap", "push", "switch", "rename", "clear",
   "remind", "invoice", "tell", "call", "buy", "pay", "order (?:a|some|more|me|him|her)", "go ahead", "yes", "yeah",
 ].join("|")})\b`, "i");
 
 // Nouns that only read: "do I have any texts", "what emails came in", "what's on my to-do list".
-const READS = /\b(?:any|my|new|unread|the)\s+(?:texts?|messages?|e-?mails?|calls?|orders?|invoices?|reminders?|to-?\s?dos?|to-?do list|list)\b|\b(?:texts?|messages?|e-?mails?|calls?)\s+(?:came|come|did i get|have i got|from)\b|\bwhat\s+(?:texts?|messages?|e-?mails?|orders?|invoices?|calls?)\b|\bon my (?:to-?\s?do )?list\b/gi;
+const READS = /\b(?:any|my|new|unread|the)\s+(?:texts?|messages?|e-?mails?|calls?|orders?|invoices?|reminders?|notes?|schedule|to-?\s?dos?|to-?do list|list)\b|\b(?:texts?|messages?|e-?mails?|calls?)\s+(?:came|come|did i get|have i got|from)\b|\bwhat\s+(?:texts?|messages?|e-?mails?|orders?|invoices?|calls?)\b|\bon my (?:to-?\s?do )?list\b/gi;
 
-// "how about you text Mike", "how about we book…": a question in form, a request in fact.
-const SUGGESTION = /^how about\b|^(?:what|how) if\b|^is it ok(?:ay)? (?:if|to)\b|^do you (?:want|mind)\b/i;
+// "how about you text Mike", "what about Friday at 5 for Mike": a question in form, a request in fact.
+const SUGGESTION = /^(?:how|what) about\b|^(?:what|how) if\b|^is it ok(?:ay)? (?:if|to)\b|^do you (?:want|mind)\b/i;
 
 export type Plan = "now" | "press" | number;
 
