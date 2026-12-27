@@ -20,7 +20,7 @@
     ul { color: var(--muted); padding-left: 20px; }
     .small { color: var(--muted); font-size: 14px; }
     .place { margin: 12px 0; } .place button { margin: 6px 8px 0 0; width: auto; padding: 8px 12px; font-size: 14px; }
-    #placesNote { color: var(--accent); margin-top: 12px; min-height: 1.4em; }
+    #copyNote, #placesNote { color: var(--accent); margin-top: 12px; min-height: 1.4em; }
     label.check { display: flex; gap: 8px; align-items: center; }
     label.check input { width: auto; margin: 0; }
   </style>
@@ -90,15 +90,16 @@
   <p class="small">While on, your exact location goes to your own Mac mini about once a minute. The Mac keeps only the newest spot and the places you save, never a history. It isn't sent anywhere else.</p>
   <div id="placesList" class="small"></div>
   <input id="placeLink" type="text" readonly hidden />
+  <div id="copyNote"></div>
   <form id="placeSave">
     <label for="placeName">Save where I am now as</label>
     <input id="placeName" type="text" autocomplete="off" placeholder="Main building" />
     <button type="submit">Save this spot</button>
   </form>
+  <div id="placesNote"></div>
   <p class="small">Saving sends your exact spot to your Mac mini once.</p>
   <ul id="placesRules"></ul>
   <button id="placesRefresh" type="button">Refresh places</button>
-  <div id="placesNote"></div>
   <details>
     <summary>Set up the iPhone Shortcut (works with EDITH closed)</summary>
     <ol>

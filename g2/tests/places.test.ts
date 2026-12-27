@@ -79,3 +79,23 @@ test("where: nothing is sent with the setting off, or with no saved spot", async
   await q.sendWhere(NOW);
   assert.equal(none.sent.length, 0);
 });
+
+test("a list is opened by a press, not finished, and reads as a list", () => {
+  const r = { ...item(1, "Your to-dos:\nOrder tape\nCall Sam", 0), kind: "todos" };
+  assert.ok(isLong(r));
+  assert.equal(reminderNotice(r), "At Main building · 2:41 PM\nYour to-dos: Order tape · Call Sam\nPress: read · Double: later");
+});
+
+test("where: catches up once the Mac answers again", async () => {
+  const t = host();
+  let up = false;
+  const real = t.h.api.places;
+  t.h.api.places = async () => { if (!up) throw new Error("the Mac isn't answering"); return real(); };
+  const p = createPlaces(t.h);
+  p.setOn(true);
+  await p.sendWhere(NOW);
+  assert.equal(t.sent.length, 0);
+  up = true;
+  await p.sendWhere(NOW);
+  assert.equal(t.sent.length, 1);
+});

@@ -60,12 +60,14 @@ export function toFix(loc: LocationLike | null, now = Date.now()): Fix | null {
 }
 
 const time = (at: string) => new Date(at).toLocaleTimeString("en-US", { timeZone: NY, hour: "numeric", minute: "2-digit" });
-const where = (r: ReminderItem) => `${r.event === "arrive" ? "At" : "Leaving"} ${r.place}`;
-export const isLong = (r: ReminderItem) => r.text.length > LONG;
+const where = (r: ReminderItem) => (r.place ? `${r.event === "arrive" ? "At" : "Leaving"} ${r.place}` : "EDITH");
+/** Too much for the pop-up: a list, or many words. A press opens it instead of finishing it. */
+export const isLong = (r: ReminderItem) => r.text.length > LONG || r.text.includes("\n");
 
 /** The pop-up. */
 export function reminderNotice(r: ReminderItem): string {
-  const words = r.kind === "remind" ? `"${clip(r.text, LONG)}"` : clip(r.text, LONG);
+  const flat = clip(r.text.replace(/:\n/g, ": ").replace(/\n+/g, " · "), LONG);
+  const words = r.kind === "remind" ? `"${flat}"` : flat;
   return `${where(r)} · ${time(r.at)}\n${words}\n${isLong(r) ? "Press: read · Double: later" : "Press: done · Double: later"}`;
 }
 
@@ -87,6 +89,7 @@ export function createPlaces(host: PlacesHost) {
   let items: ReminderItem[] = [];
   let places: PlaceInfo[] = [];
   let on = false;
+  let loaded = false;                      // false after a failed look: asked again each minute
   const offered = new Set<string>();       // "id:at" already shown in the pop-up
   let polling = false;
 
@@ -112,11 +115,14 @@ export function createPlaces(host: PlacesHost) {
   }
 
   async function loadPlaces() {
-    try { places = (await host.api.places()).places || []; } catch { /* the phone page says why */ }
+    try { places = (await host.api.places()).places || []; loaded = true; } catch { loaded = false; }
   }
 
   async function sendWhere(now = Date.now()) {
-    if (!on || !host.ready() || !places.some((p) => p.saved)) return;
+    if (!host.ready()) return;
+    // The Mac was off, or the glasses code came later: catch up, phone page too.
+    if (!loaded) { await loadPlaces(); if (loaded) drawPhone().catch(() => {}); }
+    if (!on || !places.some((p) => p.saved)) return;
     const fix = toFix(await host.location().catch(() => null), now);
     if (!fix) return;
     const { ran } = await host.api.where(fix).catch(() => ({ ran: 0 }));
@@ -131,18 +137,19 @@ export function createPlaces(host: PlacesHost) {
 
   // ---- the phone's settings page ----
   const $ = <T extends HTMLElement>(id: string) => (typeof document === "undefined" ? null : document.getElementById(id) as T | null);
-  const note = (msg: string) => { const n = $("placesNote"); if (n) n.textContent = msg; };
+  const note = (msg: string, id = "placesNote") => { const n = $(id); if (n) n.textContent = msg; };
+  const copyNote = (msg: string) => note(msg, "copyNote");
 
   async function copy(link: string) {
-    try { await navigator.clipboard.writeText(link); return note("Copied. Now paste it in Shortcuts."); } catch { /* try the old way */ }
+    try { await navigator.clipboard.writeText(link); return copyNote("Copied. Now paste it in Shortcuts."); } catch { /* try the old way */ }
     const box = $<HTMLInputElement>("placeLink");
     if (!box) return;
     box.hidden = false;
     box.value = link;
     box.focus();
     box.select();
-    try { if (document.execCommand("copy")) return note("Copied. Now paste it in Shortcuts."); } catch { /* shown instead */ }
-    note("Press and hold the link to copy it.");
+    try { if (document.execCommand("copy")) return copyNote("Copied. Now paste it in Shortcuts."); } catch { /* shown instead */ }
+    copyNote("Press and hold the link to copy it.");
   }
 
   async function drawPhone() {
@@ -157,6 +164,7 @@ export function createPlaces(host: PlacesHost) {
       return;
     }
     places = info.places || [];
+    loaded = true;
     list.textContent = "";
     if (!places.length) list.textContent = "No places yet. Save one below, or tell EDITH: \"Add a place called Main building.\"";
     for (const p of places) {

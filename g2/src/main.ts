@@ -1357,9 +1357,11 @@ function clearNotice() {
 // place pop-up (0.9.1): a place reminder over whatever is on screen, the way a
 // new text pops up. 0.10.0's notices replace this block; places.ts stays.
 let placeNotice: ReminderItem | null = null;
+let placeShownAt = 0;
 function popPlace(item: ReminderItem): boolean {
-  if (!canPopUp()) return false;
+  if (!canPopUp() || app.page === "detail") return false;   // a detail page wouldn't come back after it
   clearNotice();
+  placeShownAt = Date.now();
   placeNotice = item; app.notice = null; app.noticeWoke = app.asleep;
   show("notice").then(armSleep).catch((err) => console.warn("Pop-up:", err));
   app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_MS);
@@ -1933,6 +1935,7 @@ async function onEvent(ev: EvenHubEvent) {
   }
   if (app.page === "notice") {
     if (placeNotice && g === "press") {   // place pop-up (0.9.1)
+      if (Date.now() - placeShownAt < 700) return;   // meant for the screen under it
       const r = placeNotice; places.done(r.id);
       if (!isLong(r)) return dismissNotice();
       clearNotice(); app.noticeWoke = false; app.detail = reminderDetail(r); return show("detail");
