@@ -66,6 +66,7 @@
 // The phone screen holds the settings: the Mac mini's address and
 // glasses code, and the house.
 import {
+  AppLocationAccuracy,
   AudioInputSource,
   OsEventTypeList,
   waitForEvenAppBridge,
@@ -74,8 +75,9 @@ import {
 } from "@evenrealities/even_hub_sdk";
 import { sendMirror, speakOnMac, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
-  transcribe, type Edith, type SpecBowler } from "./api";
+  transcribe, type Edith, type SpecBowler , loadPlaces, loadReminders, reminderSeen, savePlace, sendWhere } from "./api";
 import { isDemo } from "./demo";
+import { createPlaces, isLong, reminderDetail, reminderNotice, type ReminderItem } from "./places";
 import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, noticeText, readSeen, shopNowTime,
   trimSeen, type Alert, type MailInfo } from "./alerts";
 import { PhraseCatcher, wakeSplit } from "./listen";
@@ -242,6 +244,17 @@ const work = createWorkTickets({
   changed: () => { if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
 });
 
+// Places and location reminders: the rules live on the Mac; see places.ts.
+const places = createPlaces({
+  location: async () => app.bridge?.getAppLocation({ accuracy: AppLocationAccuracy.Medium, timeoutMs: 8000 }) ?? null,
+  api: { places: () => loadPlaces(edith()), save: (fix) => savePlace(edith(), fix), where: (fix) => sendWhere(edith(), fix),
+    reminders: () => loadReminders(edith()), seen: (id) => reminderSeen(edith(), id) },
+  ready: hasEdith,
+  popUp: (item) => popPlace(item),
+  changed: () => { if (app.asleep) return; if (app.page === "hub") redrawHub().catch(() => {}); else if (app.page === "alerts") refresh("alerts").catch(() => {}); },
+  store: { get: async (k) => (await app.bridge?.getLocalStorage(k)) || "", set: async (k, v) => { await app.bridge?.setLocalStorage(k, v); } },
+});
+
 function menu() {
   return {
     menuItems: [
@@ -294,7 +307,7 @@ function currentApps(): HubApp[] {
 
 function currentAlerts(): Alert[] {
   app.alerts = buildAlerts({ chats: app.chats, seen: app.seen, todos: app.todos, appts: app.appts, place: app.place, mail: app.mail,
-    now: new Date(), today: shopToday(), nowTime: shopNowTime() });
+    now: new Date(), today: shopToday(), nowTime: shopNowTime(), reminders: places.items() });
   return app.alerts;
 }
 
@@ -906,7 +919,7 @@ async function show(page: Page) {
     await app.bridge.rebuildPageContainer(hubPage() as never);
     return sendTiles();
   }
-  const layout = page === "voice" ? voicePage() : page === "notice" && app.notice ? voicePage(noticeText(app.notice)) : pageLayout(page);
+  const layout = page === "voice" ? voicePage() : page === "notice" && placeNotice ? voicePage(reminderNotice(placeNotice)) : page === "notice" && app.notice ? voicePage(noticeText(app.notice)) : pageLayout(page);
   app.layoutShown = JSON.stringify(layout);
   await app.bridge.rebuildPageContainer(layout as never);
 }
@@ -1300,6 +1313,7 @@ async function openAlert(a: Alert) {
     return c ? openChat(c, "alerts") : openAlerts();
   }
   if (a.mail) { app.detail = mailDetail(a.mail); return show("detail"); }
+  if (a.reminder) { places.done(a.reminder.id); app.detail = reminderDetail(a.reminder); return show("detail"); }
   if (a.detail) { app.detail = a.detail; return show("detail"); }
   if (a.todo) {
     const rows = todoRows(app.todos || [], shopToday());
@@ -1337,6 +1351,19 @@ async function settle(c: Conversation) {
 function clearNotice() {
   if (app.noticeTimer) clearTimeout(app.noticeTimer);
   app.noticeTimer = 0;
+  placeNotice = null;   // place pop-up (0.9.1)
+}
+
+// place pop-up (0.9.1): a place reminder over whatever is on screen, the way a
+// new text pops up. 0.10.0's notices replace this block; places.ts stays.
+let placeNotice: ReminderItem | null = null;
+function popPlace(item: ReminderItem): boolean {
+  if (!canPopUp()) return false;
+  clearNotice();
+  placeNotice = item; app.notice = null; app.noticeWoke = app.asleep;
+  show("notice").then(armSleep).catch((err) => console.warn("Pop-up:", err));
+  app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_MS);
+  return true;
 }
 
 // Not over a recording, a send, a number being changed, or EDITH answering.
@@ -1905,6 +1932,11 @@ async function onEvent(ev: EvenHubEvent) {
     return;
   }
   if (app.page === "notice") {
+    if (placeNotice && g === "press") {   // place pop-up (0.9.1)
+      const r = placeNotice; places.done(r.id);
+      if (!isLong(r)) return dismissNotice();
+      clearNotice(); app.noticeWoke = false; app.detail = reminderDetail(r); return show("detail");
+    }
     const c = app.notice;
     if (g === "press" && c) { clearNotice(); app.notice = null; app.noticeWoke = false; return openChat(c, "notice"); }
     if (g === "press" || g === "double") return dismissNotice();
@@ -2047,6 +2079,7 @@ function wirePhone() {
   });
   wireWorkPhone();
   wireVoicePhone();
+  places.wirePhone();
 }
 
 // Work Tickets' own settings: the TICKETS_SECRET password and the one-time
@@ -2143,6 +2176,7 @@ async function main() {
   // The shop, the board and the mailbox don't wait for the phone's location;
   // only the weather does.
   await Promise.all([loadData(), loadWhere().then(loadHubData), work.load(false), loadMailData()]);
+  places.start().catch((err) => console.warn("Places:", err));
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
   setInterval(() => { loadHubData(); }, HUB_EVERY_MS);
