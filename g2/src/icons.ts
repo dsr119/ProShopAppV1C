@@ -110,3 +110,56 @@ export function tileBytes(apps: [HubApp, HubApp], selected: number, key = ""): n
   if (key) { if (drawn.size > 40) drawn.clear(); drawn.set(key, out); }
   return out;
 }
+
+// The pop-up's eye-catcher: a small solid icon of what came in, at the
+// pop-up's left edge. It blinks twice when the pop-up appears (a solid shape
+// switching on and off catches the eye; brightness alone barely shows on glass).
+export const NOTICE_ICON = 40;
+const SOLID: Record<string, (c: Ctx) => void> = {
+  text(c) { c.beginPath(); c.roundRect(-16, -13, 32, 22, 7); c.fill(); c.beginPath(); c.moveTo(-8, 8); c.lineTo(-12, 16); c.lineTo(2, 8); c.fill(); },
+  mail(c) {
+    c.fillRect(-17, -12, 34, 24);
+    c.strokeStyle = "#000"; c.lineWidth = 3; c.beginPath(); c.moveTo(-17, -12); c.lineTo(0, 2); c.lineTo(17, -12); c.stroke();
+  },
+  appt(c) {
+    c.beginPath(); c.arc(0, 0, 17, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = "#000"; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -10); c.lineTo(0, 0); c.lineTo(8, 5); c.stroke();
+  },
+  edith(c) { c.beginPath(); c.roundRect(-7, -17, 14, 24, 7); c.fill(); c.fillRect(-2, 7, 4, 8); c.fillRect(-9, 14, 18, 4); },
+  place(c) {
+    c.beginPath(); c.arc(0, -5, 12, Math.PI, 0); c.lineTo(0, 18); c.closePath(); c.fill();
+    c.fillStyle = "#000"; c.beginPath(); c.arc(0, -5, 4, 0, Math.PI * 2); c.fill();
+  },
+  ticket(c) { c.fillRect(-17, -10, 34, 20); c.fillStyle = "#000"; c.beginPath(); c.arc(-17, 0, 4, 0, Math.PI * 2); c.arc(17, 0, 4, 0, Math.PI * 2); c.fill(); },
+  todo(c) {
+    c.fillRect(-15, -15, 30, 30);
+    c.strokeStyle = "#000"; c.lineWidth = 4; c.beginPath(); c.moveTo(-8, 0); c.lineTo(-2, 7); c.lineTo(9, -7); c.stroke();
+  },
+};
+
+let small: HTMLCanvasElement | null = null;
+const solidDrawn = new Map<string, number[]>();
+
+/** The pop-up icon as grey bytes; `on` false is all black (the blink's off frame). */
+export function noticeIconBytes(kind: string, on = true): number[] {
+  const key = `${kind}:${on}`;
+  const kept = solidDrawn.get(key);
+  if (kept) return kept;
+  const n = NOTICE_ICON;
+  let out: number[];
+  if (!on) out = new Array<number>(n * n).fill(0);
+  else {
+    small ??= Object.assign(document.createElement("canvas"), { width: n, height: n });
+    const c = small.getContext("2d", { willReadFrequently: true })!;
+    c.fillStyle = "#000"; c.fillRect(0, 0, n, n);
+    c.save(); c.translate(n / 2, n / 2);
+    c.fillStyle = "#fff"; c.lineCap = "round"; c.lineJoin = "round";
+    (SOLID[kind] ?? SOLID.text)(c);
+    c.restore();
+    const rgba = c.getImageData(0, 0, n, n).data;
+    out = new Array<number>(n * n);
+    for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
+  }
+  solidDrawn.set(key, out);
+  return out;
+}

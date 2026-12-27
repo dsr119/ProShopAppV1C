@@ -76,17 +76,18 @@ import { sendMirror, speakOnMac, ask, EDITH_DEFAULT_URL, loadMail, findBowlers, 
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
   transcribe, type Edith, type SpecBowler } from "./api";
 import { isDemo } from "./demo";
-import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, noticeText, readSeen, shopNowTime,
+import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, readSeen, shopNowTime,
   trimSeen, type Alert, type MailInfo } from "./alerts";
 import { PhraseCatcher, wakeSplit } from "./listen";
 import { hubGrid, moveSel, statusBox, timeBox, type HubApp, type HubInfo } from "./hub";
-import { TILE_H, TILE_W, tileBytes } from "./icons";
+import { NOTICE_ICON, TILE_H, TILE_W, noticeIconBytes, tileBytes } from "./icons";
 import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
   type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
 import { Mirror, mirrored } from "./mirror";
 import { painted, type Painter } from "./paint";
 import { diffLayout, staleTitle } from "./layout-diff";
+import { Notices, NOTICE_SHOW_MS, fromPerson, noticeWords, type Notice } from "./notify";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
@@ -112,9 +113,9 @@ const SLEEP_DEFAULT = 120;
 const HUB_EVERY_MS = 5 * 60000;       // credits and weather (the Mac caches them for 15 minutes)
 const WORK_EVERY_MS = 5 * 60000;      // the work mailbox, for the count on the hub
 const WHERE_EVERY_MS = 30 * 60000;    // the phone's location, for the weather
-const TEXTS_EVERY_MS = 30000;         // new texts, for the pop-up and Alerts
+const TEXTS_EVERY_MS = 30000;         // new texts, for the pop-up and Alerts (while the lenses are blank)
+const TEXTS_AWAKE_MS = 15000;         // … and while they're on
 const MAIL_EVERY_MS = 5 * 60000;      // the Mac checks email every 5 minutes too
-const NOTICE_MS = 15000;              // how long a new-text pop-up stays up
 
 const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
@@ -219,9 +220,15 @@ const app = {
   // alerts and the new-text pop-up
   seen: noSeen(),                // texts opened, and ones Doug said need no reply (kept on the phone)
   textsSince: "",                // the newest text at the last look; newer ones pop up
-  notice: null as Chat | null,   // the text in the pop-up
+  notices: new Notices(),        // what's waiting to pop up (notify.ts)
+  notice: null as Notice | null, // the one in the pop-up
+  noticeOf: [1, 1] as [number, number],   // "1 of 3"
+  noticeGen: 0,                  // bumps with every pop-up, so an old blink stops
   noticeTimer: 0 as ReturnType<typeof setTimeout> | 0,
   noticeWoke: false,             // the pop-up lit a sleeping screen: it goes back to sleep after
+  quietUntil: 0,                 // the quiet hour (quick panel): nothing pops up but reminders and appointments
+  mailKnown: null as Set<number> | null,   // urgent emails already seen, so only new ones pop up
+  apptNoticed: new Set<string>(),
   alerts: [] as Alert[],
   mail: null as MailInfo | null,
   mailError: "",
@@ -606,7 +613,7 @@ function voiceText(): string {
 // touches. Every container gets a z-order (the SDK wants all or none).
 const POP = { id: 20, name: "voice", x: 6, y: 134, w: W - 12, h: H - 136 };
 
-type Layout = { containerTotalNum: number; textObject?: object[]; listObject?: object[]; menuObject?: unknown };
+type Layout = { containerTotalNum: number; textObject?: object[]; listObject?: object[]; imageObject?: object[]; menuObject?: unknown };
 
 function pageLayout(page: Page): Layout | null {
   switch (page) {
@@ -635,10 +642,14 @@ function pageLayout(page: Page): Layout | null {
 }
 
 function voicePage(content = voiceText()): Layout {
-  const under = pageLayout(app.back);
   const pop = { xPosition: POP.x, yPosition: POP.y, width: POP.w, height: POP.h, containerID: POP.id, containerName: POP.name,
     content, isEventCapture: 1, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 8 };
-  if (!under) return { containerTotalNum: 1, textObject: [pop], menuObject: menu() };
+  return overPage([pop], []);
+}
+
+// A pop-up's parts drawn over the top of the page underneath (app.back).
+function overPage(popTexts: object[], popImages: object[]): Layout {
+  const under = app.back === "notice" || app.back === "voice" ? null : pageLayout(app.back);
   let z = 0;
   // Underneath: no touches, and text dimmed so the pop-up stands out.
   const quiet = (o: object, dim: boolean) => {
@@ -646,14 +657,33 @@ function voicePage(content = voiceText()): Layout {
     return { ...c, isEventCapture: 0, zOrderIndex: z++, ...(dim ? { textColor: Math.min(Number(c.textColor ?? 4), 2) } : {}) };
   };
   const above = (o: object) => { const c = o as { yPosition?: number; height?: number }; return (c.yPosition ?? 0) + (c.height ?? 0) <= POP.y; };
-  const lists = (under.listObject || []).filter(above).map((c) => quiet(c, false));
-  const texts = (under.textObject || []).filter(above).map((c) => quiet(c, true));
+  const lists = (under?.listObject || []).filter(above).map((c) => quiet(c, false));
+  const texts = (under?.textObject || []).filter(above).map((c) => quiet(c, true));
+  const images = (under?.imageObject || []).filter(above).map((c) => ({ ...(c as object), zOrderIndex: z++ }));
+  // Every container gets its own z-order (the SDK wants all or none).
+  const mine = popTexts.map((c) => ({ ...c, zOrderIndex: z++ }));
+  const myImages = popImages.map((c) => ({ ...c, zOrderIndex: z++ }));
   return {
-    containerTotalNum: lists.length + texts.length + 1,
-    textObject: [...texts, { ...pop, zOrderIndex: z++ }],
+    containerTotalNum: lists.length + texts.length + images.length + mine.length + myImages.length,
+    textObject: [...texts, ...mine],
     ...(lists.length ? { listObject: lists } : {}),
+    ...(images.length || myImages.length ? { imageObject: [...images, ...myImages] } : {}),
     menuObject: menu(),
   };
+}
+
+// The pop-up for a notice: an empty frame, the blinking icon at its left
+// edge, and the words in a borderless box beside it (that box takes the touches).
+const NOTE = { frame: 20, icon: 21, words: 22 };
+function noticePage(): Layout {
+  const n = app.notice!;
+  const canReply = n.kind === "text" && !!app.chats?.find((c) => c.id === n.chatId)?.canReply;
+  const frame = { xPosition: POP.x, yPosition: POP.y, width: POP.w, height: POP.h, containerID: NOTE.frame, containerName: "nframe",
+    content: " ", isEventCapture: 0, borderWidth: 2, borderColor: 15, borderRadius: 10, paddingLength: 0 };
+  const words = { xPosition: POP.x + 56, yPosition: POP.y + 4, width: POP.w - 62, height: POP.h - 8, containerID: NOTE.words,
+    containerName: "nwords", content: noticeWords(n, app.noticeOf[0], app.noticeOf[1], canReply), isEventCapture: 1, paddingLength: 6 };
+  const icon = { xPosition: POP.x + 10, yPosition: POP.y + 14, width: NOTICE_ICON, height: NOTICE_ICON, containerID: NOTE.icon, containerName: "nicon" };
+  return overPage([frame, words], [icon]);
 }
 
 // ---------------------------------------------------------------------------
@@ -921,7 +951,7 @@ async function show(page: Page) {
     await app.bridge.rebuildPageContainer(hubPage() as never);
     return sendTiles();
   }
-  const layout = page === "voice" ? voicePage() : page === "notice" && app.notice ? voicePage(noticeText(app.notice)) : pageLayout(page);
+  const layout = page === "voice" ? voicePage() : page === "notice" && app.notice ? noticePage() : pageLayout(page);
   app.layoutShown = JSON.stringify(layout);
   await app.bridge.rebuildPageContainer(layout as never);
 }
@@ -1002,6 +1032,7 @@ async function loadData(redraw = true) {
   try {
     [app.appts, app.tickets] = await Promise.all([loadAppointments(today, 14), loadTickets()]);
     app.updated = `Updated ${clock()}`;
+    postApptNotices();
   } catch (err) {
     app.updated = `Couldn't load: ${(err as Error).message}`;
     console.warn(app.updated);
@@ -1101,6 +1132,8 @@ async function toggleTodo() {
 
 function textsPage() {
   app.chatsShown = app.chats ?? [];
+  // Seen in the list: they won't pop up as well.
+  if (app.notices.markKeys(app.chatsShown.filter((c) => c.unread && !c.last.me).map((c) => `t:${c.id}:${c.last.at}`))) saveShown();
   const rows = !hasEdith() ? ["Set the glasses code on your phone"]
     : app.chats ? (app.chats.length ? app.chats.map((c) => chatLabel(c)) : ["No texts in the last 30 days"])
     : [app.chatsError ? `Couldn't load: ${app.chatsError}` : "Loading…"];
@@ -1315,6 +1348,7 @@ function listOf(title: string, rows: string[]) {
 function alertsPage() {
   const list = currentAlerts();
   app.alertsShown = list;
+  if (app.notices.markKeys(list.map((a) => a.key))) saveShown();
   const rows = list.length ? list.map((a) => a.label)
     : [!hasEdith() ? "Set the glasses code on your phone" : app.chatsError ? `Couldn't load texts: ${app.chatsError}` : "All clear. Nothing needs you right now."];
   return listOf(alertsTitle(list), rows);
@@ -1347,6 +1381,7 @@ async function loadMailData(redraw = true) {
   try {
     app.mail = await loadMail(edith());
     app.mailError = "";
+    postMailNotices();
   } catch (err) {
     app.mailError = (err as Error).message;
     console.warn("Email:", app.mailError);
@@ -1403,46 +1438,160 @@ function clearNotice() {
 
 // Not over a recording, a send, a number being changed, or EDITH answering.
 const NO_POPUP: Page[] = ["voice", "textsend", "specedit", "specwheel", "specreview", "notice"];
-const canPopUp = () => app.popups && !busyNow() && !NO_POPUP.includes(app.page) && !(app.page === "work" && work.busy());
+const screenFree = () => !busyNow() && !NO_POPUP.includes(app.page) && !(app.page === "work" && work.busy());
+const noticeCtx = () => ({ now: Date.now(), free: screenFree(), screenOn: !app.asleep, quietUntil: app.quietUntil });
 
-/** A new text came in while EDITH is open: it pops up over whatever is on screen. */
-async function showNotice(c: Chat) {
-  if (app.page === "chat" && app.convo?.id === c.id) {   // already reading that conversation: just bring it up to date
-    const cv = await loadChat(edith(), c.id).catch(() => null);
-    if (cv && app.page === "chat" && app.convo?.id === c.id) { app.convo = cv; await markSeen(c, c.last.at); await show("chat"); }
+/**
+ * The ONE way anything pops up: texts, urgent email, appointments, EDITH's
+ * late answers, and whatever the location and ticket work adds. Everything
+ * still shows in Alerts and the badges; this only decides about the pop-up.
+ */
+function postNotice(n: Notice) {
+  if (app.notices.post(n)) kickNotices();
+}
+
+/** Shows the next waiting notice, if the screen is free for it. */
+function kickNotices() {
+  if (app.notice || app.page === "notice") return;
+  const next = app.notices.next(noticeCtx());
+  if (next) showNotice(next.notice, next.index, next.total).catch((err) => console.warn("Pop-up:", err));
+}
+
+let saveShownTimer: ReturnType<typeof setTimeout> | 0 = 0;
+function saveShown() {
+  if (saveShownTimer) return;
+  saveShownTimer = setTimeout(() => {
+    saveShownTimer = 0;
+    app.bridge?.setLocalStorage("noticeShown", JSON.stringify(app.notices.shownKeys())).catch(() => {});
+  }, 1000);
+}
+
+async function showNotice(n: Notice, index = 1, total = 1) {
+  if (n.kind === "text" && app.page === "chat" && app.convo?.id === n.chatId) {   // already reading that conversation: just bring it up to date
+    app.notices.markShown(n);
+    saveShown();
+    const cv = await loadChat(edith(), n.chatId!).catch(() => null);
+    const c = app.chats?.find((x) => x.id === n.chatId);
+    if (cv && app.page === "chat" && app.convo?.id === n.chatId) { app.convo = cv; if (c) await markSeen(c, c.last.at); await show("chat"); }
     return;
   }
-  app.notice = c;
-  app.noticeWoke = app.asleep;
+  app.notices.markShown(n);
+  saveShown();
+  app.notice = n;
+  app.noticeOf = [index, total];
+  if (app.page !== "notice") app.noticeWoke = app.asleep;
+  const gen = ++app.noticeGen;
   await show("notice");
+  holdPresses();   // a press already on its way was meant for the page underneath
   armSleep();
-  app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_MS);
+  clearNotice();
+  app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_SHOW_MS);
+  // The eye-catcher: on, off, on (500 ms apart), then it stays.
+  const blink = async (on: boolean) => {
+    if (gen !== app.noticeGen || app.page !== "notice" || !app.bridge) return;
+    await app.bridge.updateImageRawData({ containerID: NOTE.icon, containerName: "nicon", imageData: noticeIconBytes(n.kind, on) } as never);
+  };
+  await blink(true);
+  setTimeout(() => { blink(false).then(() => new Promise((r) => setTimeout(r, 500))).then(() => blink(true)).catch(() => {}); }, 500);
 }
 
 async function dismissNotice() {
   clearNotice();
   if (app.page !== "notice") return;
   app.notice = null;
+  app.noticeGen++;
   const woke = app.noticeWoke;
   app.noticeWoke = false;
-  if (woke) { app.page = app.back; return goToSleep(); }
+  // More waiting: the next one gets its turn.
+  const next = app.notices.next({ ...noticeCtx(), free: true, screenOn: !woke });
+  if (next) return showNotice(next.notice, next.index, next.total);
+  if (woke) {
+    app.page = app.back;
+    await goToSleep();
+    // Something keeps the screen awake (a countdown, a recording): show where he was.
+    if (!app.asleep) return show(app.back);
+    return;
+  }
   return show(app.back);
 }
 
-// Every 30 seconds: anything new? Also keeps Alerts and the hub's badges fresh.
+/** A press on the pop-up: straight to the thing itself. */
+async function openNotice(n: Notice) {
+  clearNotice();
+  app.notice = null;
+  app.noticeGen++;
+  app.noticeWoke = false;
+  if (n.kind === "text") {
+    const c = app.chats?.find((x) => x.id === n.chatId);
+    return c ? openChat(c, "notice") : openTexts();
+  }
+  if (n.kind === "edith") { app.step = "answer"; app.done = true; return show("voice"); }
+  if (n.kind === "mail" && n.data) { app.detail = mailDetail(n.data as MailItemLike); return show("detail"); }
+  app.detail = typeof n.data === "string" ? n.data : `${n.who}\n\n${n.body}`;
+  return show("detail");
+}
+type MailItemLike = Parameters<typeof mailDetail>[0];
+
+/** Holding on a text pop-up: say a reply to that person (sending still needs its own press). */
+async function replyToNotice(n: Notice) {
+  const c = app.chats?.find((x) => x.id === n.chatId);
+  if (!c?.canReply) return;
+  clearNotice();
+  app.notice = null;
+  app.noticeGen++;
+  app.noticeWoke = false;
+  const gen = ++app.convoGen;
+  app.chatFrom = app.back;
+  markSeen(c, c.last.at).catch(() => {});
+  app.convo = { id: c.id, name: c.name, group: c.group, canReply: c.canReply, texts: [c.last] };
+  app.replies = null;
+  loadChat(edith(), c.id).then((cv) => { if (gen === app.convoGen) app.convo = cv; }).catch(() => {});
+  return startDictation(true);
+}
+
+// Every 15 seconds (30 while the lenses are blank): anything new? Also keeps
+// Alerts and the hub's badges fresh.
 async function pollTexts() {
   if (!hasEdith()) return;
   const before = app.textsSince;
   await loadChatsData(false);
   if (!app.chats) return;
   app.textsSince = newestAt(app.chats) || before;
-  if (before && canPopUp()) {
-    const fresh = newArrivals(app.chats, before, app.seen)[0];
-    if (fresh) return showNotice(fresh);
+  if (before) {
+    // Every new text is posted; only ones from a person, with pop-ups on, may pop up.
+    for (const c of newArrivals(app.chats, before, app.seen).reverse()) {
+      postNotice({ key: `t:${c.id}:${c.last.at}`, kind: "text", who: c.name, body: `"${c.last.text}"`, at: new Date(c.last.at).getTime(),
+        level: app.popups && fromPerson(c) ? "now" : "quiet", chatId: c.id });
+    }
   }
-  if (app.asleep) return;
+  if (app.asleep || app.page === "notice") return;
   if (app.page === "hub") await redrawHub();
   else if (app.page === "texts" || app.page === "alerts") await refresh(app.page);
+}
+
+// Urgent email that's new since the last look: a "soon" notice.
+function postMailNotices() {
+  if (!app.mail) return;
+  const urgent = app.mail.items.filter((m) => m.urgent);
+  if (!app.mailKnown) { app.mailKnown = new Set(urgent.map((m) => m.n)); return; }
+  for (const m of urgent) {
+    if (app.mailKnown.has(m.n)) continue;
+    app.mailKnown.add(m.n);
+    postNotice({ key: `m:${m.n}`, kind: "mail", who: m.from, body: m.summary || m.subject, at: new Date(m.at).getTime() || Date.now(), level: "soon", data: m });
+  }
+}
+
+// An appointment today, in this house, starting within 15 minutes: a "now" notice.
+function postApptNotices() {
+  const now = shopNowTime(), soon = shopNowTime(new Date(Date.now() + 15 * 60000));
+  for (const a of app.appts) {
+    if (a.appt_date !== shopToday() || a.completed || !a.appt_time || !(a.location === app.place || app.place === "Both")) continue;
+    if (a.appt_time < now || a.appt_time > soon || app.apptNoticed.has(a.id)) continue;
+    app.apptNoticed.add(a.id);
+    const at = new Date(`${a.appt_date}T${a.appt_time}`).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    postNotice({ key: `a15:${a.id}:${a.appt_date}`, kind: "appt", who: `${a.customer_name} at ${at}`, body: a.service, at: Date.now(), level: "now",
+      data: `${a.customer_name} · ${at}\n${a.service}${a.notes ? `\n\n${a.notes}` : ""}` });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1893,6 +2042,9 @@ async function onEvent(ev: EvenHubEvent) {
     return work.onGesture(g as WorkGesture, ev.listEvent?.currentSelectItemIndex ?? 0);
   }
 
+  // Holding on a text's pop-up: say a reply to that person.
+  if (g === "hold" && app.page === "notice" && app.notice?.kind === "text"
+    && app.chats?.find((c) => c.id === app.notice!.chatId)?.canReply) return replyToNotice(app.notice);
   // In a conversation, holding is saying your own reply.
   if (g === "hold" && (app.page === "chat" || (app.page === "textsend" && ["ready", "error"].includes(app.sendStep)))) {
     return startDictation(true);
@@ -1905,6 +2057,13 @@ async function onEvent(ev: EvenHubEvent) {
   if (g === "release") return app.holdToTalk ? stopRecording() : undefined;
   if (app.recording) return g === "press" ? stopRecording() : undefined;
   if (g === "up" || g === "down") {
+    if (app.page === "notice") {   // several waiting: the next one
+      if (!app.notice) return;
+      const next = app.notices.next({ ...noticeCtx(), free: true }, app.notice.key);
+      if (!next) return;
+      const i = app.noticeOf[0] + 1;
+      return showNotice(next.notice, i, Math.max(app.noticeOf[1], i + next.total - 1));
+    }
     if (app.page === "board") {
       const f = moveFocus(app.focus, g);
       if (f === app.focus && !app.said) return;
@@ -1996,8 +2155,8 @@ async function onEvent(ev: EvenHubEvent) {
     return;
   }
   if (app.page === "notice") {
-    const c = app.notice;
-    if (g === "press" && c) { clearNotice(); app.notice = null; app.noticeWoke = false; return openChat(c, "notice"); }
+    const n = app.notice;
+    if (g === "press" && n) return openNotice(n);
     if (g === "press" || g === "double") return dismissNotice();
     return;
   }
@@ -2214,6 +2373,7 @@ async function main() {
   syncPhone();
 
   app.seen = readSeen(await bridge.getLocalStorage("seen"));
+  try { app.notices = new Notices(JSON.parse((await bridge.getLocalStorage("noticeShown")) || "[]")); } catch { /* none kept yet */ }
   app.popups = (await bridge.getLocalStorage("popups")) !== "0";
   const vMode = (await bridge.getLocalStorage("voiceMode")) as VoiceMode;
   if (VOICE_MODES.includes(vMode)) voice.mode = vMode;
@@ -2244,7 +2404,13 @@ async function main() {
   setInterval(() => { if (app.page !== "work") work.load(false); }, WORK_EVERY_MS);
   setInterval(() => { loadWhere(); }, WHERE_EVERY_MS);
   setInterval(() => { checkWish().catch((err) => console.warn("Show me:", err)); }, WISH_EVERY_MS);
-  setInterval(() => { pollTexts().catch((err) => console.warn("Texts:", err)); }, TEXTS_EVERY_MS);
+  // New texts every 15 s while awake, 30 s while the lenses are blank.
+  const textsLoop = () => setTimeout(() => {
+    pollTexts().catch((err) => console.warn("Texts:", err)).finally(textsLoop);
+  }, app.asleep ? TEXTS_EVERY_MS : TEXTS_AWAKE_MS);
+  textsLoop();
+  // A notice that waited for Doug to be free gets its turn.
+  setInterval(kickNotices, 2000);
   setInterval(() => { loadMailData().catch((err) => console.warn("Email:", err)); }, MAIL_EVERY_MS);
 }
 
