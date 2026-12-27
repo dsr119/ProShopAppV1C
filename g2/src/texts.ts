@@ -69,8 +69,9 @@ export function replyActions(c: Conversation, replies: string[] | null, error = 
     : replies.length ? replies.map((r) => ({ label: fitItem(`"${r}"`), reply: r }))
     : [{ label: error ? fitItem(`No ideas: ${error}`) : "No reply ideas", more: true }];
   // When they wrote last, Doug can say it needs no answer (it leaves Alerts).
+  // "Say my own reply" is always first, so the row under his finger never moves when the ideas arrive.
   const theyWroteLast = c.texts.length > 0 && !c.texts.at(-1)!.me;
-  return [...ideas, { label: "Say my own reply", say: true }, ...(replies?.length ? [{ label: "Three different ideas", more: true } as ReplyAction] : []),
+  return [{ label: "Say my own reply", say: true }, ...ideas, ...(replies?.length ? [{ label: "Three different ideas", more: true } as ReplyAction] : []),
     ...(theyWroteLast ? [{ label: "No reply needed", settle: true } as ReplyAction] : []), all];
 }
 

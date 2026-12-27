@@ -38,6 +38,8 @@ export interface WorkHost {
   note: (msg: string) => void;
   /** The ticket counts changed (the hub's list shows them). */
   changed: () => void;
+  /** Work Tickets is what's on the glasses (and they're awake): only then may it draw. */
+  active?: () => boolean;
 }
 
 export function createWorkTickets(host: WorkHost) {
@@ -127,6 +129,7 @@ export function createWorkTickets(host: WorkHost) {
     const bridge = host.bridge();
     if (!bridge) return;
     s.page = page;
+    if (host.active && !host.active()) return;   // a load that ended late doesn't draw over another page
     const layout = page === "list" ? listPage() : page === "ticket" ? ticketPage()
       : { containerTotalNum: 1, textObject: [text(5, "wvoice", 0, H, voiceText(), 1)], menuObject: menu() };
     await bridge.rebuildPageContainer(layout as never);
@@ -136,6 +139,7 @@ export function createWorkTickets(host: WorkHost) {
     const bridge = host.bridge();
     if (!bridge) return;
     if (s.page !== "voice") return show("voice");
+    if (host.active && !host.active()) return;
     await bridge.textContainerUpgrade({ containerID: 5, containerName: "wvoice", content: voiceText() } as never);
   }
 
@@ -277,6 +281,12 @@ export function createWorkTickets(host: WorkHost) {
       }
       // Reply page.
       if (g === "release") return s.holdToTalk ? stopRecording() : undefined;
+      if (s.recording && g === "double") {   // changed his mind: nothing is sent
+        s.recording = false;
+        s.chunks = [];
+        if (!host.micShared()) await host.bridge()?.audioControl(false);
+        return show("ticket");
+      }
       if (s.recording) return g === "press" ? stopRecording() : undefined;
       if (s.step === "hearing" || s.step === "sending") return;
       if (g === "hold") return startRecording(true);

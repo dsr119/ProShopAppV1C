@@ -86,6 +86,7 @@ import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unr
 import { createWorkTickets, type WorkGesture } from "./work/app";
 import { Mirror, mirrored } from "./mirror";
 import { painted, type Painter } from "./paint";
+import { diffLayout, staleTitle } from "./layout-diff";
 import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
@@ -119,7 +120,7 @@ const PLACES: Place[] = ["Valley", "South Side", "Both"];
 
 type Page = "hub" | "work" | "dash" | "appts" | "tickets" | "detail" | "voice" | "spec" | "pick" | "todos" | "todo"
   | "specedit" | "specwheel" | "specreview"
-  | "board" | "column" | "card" | "texts" | "chat" | "textsend" | "alerts" | "mail" | "notice";
+  | "board" | "column" | "card" | "texts" | "chat" | "textsend" | "alerts" | "mail" | "notice" | "panel" | "glance";
 type ListPage = "appts" | "tickets";
 type VoiceStep = "listening" | "hearing" | "waiting" | "confirm" | "thinking" | "answer" | "error";
 
@@ -143,6 +144,12 @@ const app = {
   appts: [] as Appointment[],
   tickets: [] as Ticket[],
   rows: [] as Row[],        // the list on screen, for picking the pressed one
+  // What the lists on screen really show, for presses (a background refresh may hold back new rows).
+  chatsShown: [] as Chat[],
+  alertsShown: [] as Alert[],
+  mailShown: [] as MailInfo["items"],
+  staleTitle: "",           // the hint in a list's title when newer rows are waiting
+  lastTouch: 0,             // Date.now() of the last touch, for sleep
   updated: "Loading…",
   place: "Valley" as Place,
   // voice
@@ -243,6 +250,7 @@ const work = createWorkTickets({
   micShared: () => app.handsFree,
   note: (msg) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; },
   changed: () => { if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
+  active: () => app.page === "work" && !app.asleep,
 });
 
 function menu() {
@@ -906,6 +914,7 @@ async function show(page: Page) {
   if (page !== "notice") clearNotice();
   app.page = page;
   app.layoutShown = "";
+  app.staleTitle = "";
   app.dashTexts = [];
   if (page === "work") return work.redraw();
   if (page === "hub") {
@@ -923,12 +932,46 @@ async function show(page: Page) {
 async function refresh(page: Page) {
   if (!app.bridge || app.asleep || app.page !== page) return;
   if (page === "board") return redrawBoard();
+  const kept = keepShown();
   const layout = pageLayout(page);
+  const fresh = keepShown();
   const json = JSON.stringify(layout);
   if (json === app.layoutShown) return;
+  const d = diffLayout(app.layoutShown, layout);
+  const bridge = app.bridge;
+  if (d.kind === "same") return;
+  if (d.kind === "texts") {
+    app.layoutShown = json;
+    await Promise.all(d.texts.map((t) => bridge.textContainerUpgrade(t as never)));
+    return;
+  }
+  if (d.kind === "listChanged") {
+    // New rows while Doug may be scrolling: the old ones stay (and stay
+    // what a press opens); the title says there's more. Menu → Refresh shows them.
+    restoreShown(kept);
+    const shown = JSON.parse(app.layoutShown) as { textObject?: { containerID: number; containerName: string; content: string }[] };
+    const title = shown.textObject?.find((t) => t.containerName === "title");
+    if (title) {
+      const hint = staleTitle(title.content, d.added);
+      if (hint === app.staleTitle) return;
+      app.staleTitle = hint;
+      await bridge.textContainerUpgrade({ containerID: title.containerID, containerName: title.containerName, content: hint } as never);
+      return;
+    }
+    restoreShown(fresh);   // no title to say it in: show the new rows after all
+  }
   app.layoutShown = json;
-  await app.bridge.rebuildPageContainer(layout as never);
+  app.staleTitle = "";
+  await bridge.rebuildPageContainer(layout as never);
 }
+
+// The rows each list page worked out last time it was drawn: a refresh that
+// holds back new rows puts these back, so a press opens what's on screen.
+function keepShown() {
+  return { rows: app.rows, todoRows: app.todoRows, cards: app.cards, actions: app.actions, replyActs: app.replyActs,
+    bowlers: app.bowlers, editFields: app.editFields, chatsShown: app.chatsShown, alertsShown: app.alertsShown, mailShown: app.mailShown };
+}
+function restoreShown(k: ReturnType<typeof keepShown>) { Object.assign(app, k); }
 
 // Voice page updates in place: no flicker while the conversation moves on.
 async function refreshVoice() {
@@ -1057,6 +1100,7 @@ async function toggleTodo() {
 // ---------------------------------------------------------------------------
 
 function textsPage() {
+  app.chatsShown = app.chats ?? [];
   const rows = !hasEdith() ? ["Set the glasses code on your phone"]
     : app.chats ? (app.chats.length ? app.chats.map((c) => chatLabel(c)) : ["No texts in the last 30 days"])
     : [app.chatsError ? `Couldn't load: ${app.chatsError}` : "Loading…"];
@@ -1120,6 +1164,11 @@ async function openTexts() {
   await loadChatsData();
 }
 
+// The conversation page is drawn once, when the whole conversation and
+// EDITH's ideas are both in (or after 1.5 s, whichever is first), so its rows
+// don't move under Doug's finger. Until then the page he was on stays up and
+// presses wait.
+const CHAT_WAIT_MS = 1500;
 async function openChat(c: Chat, from: Page = app.page === "chat" || app.page === "textsend" ? app.chatFrom : app.page) {
   const gen = ++app.convoGen;
   app.chatFrom = from === "notice" ? app.back : from;
@@ -1127,18 +1176,22 @@ async function openChat(c: Chat, from: Page = app.page === "chat" || app.page ==
   app.convo = { id: c.id, name: c.name, group: c.group, canReply: c.canReply, texts: [c.last] };
   app.replies = c.canReply ? null : [];
   app.repliesError = "";
+  const startPage = app.page;
+  holdPresses(CHAT_WAIT_MS + 300);
+  const full = loadChat(edith(), c.id).then((convo) => { if (gen === app.convoGen) app.convo = convo; },
+    (err) => console.warn("Conversation:", (err as Error).message));
+  const both = Promise.all([full, c.canReply ? ideas(gen, false) : null]);
+  await Promise.race([both, new Promise((r) => setTimeout(r, CHAT_WAIT_MS))]);
+  if (gen !== app.convoGen || app.page !== startPage) { app.pressAfter = 0; return; }
   await show("chat");
-  const still = () => gen === app.convoGen && (app.page === "chat" || app.page === "textsend");
-  const full = loadChat(edith(), c.id).then(async (convo) => {
-    if (gen !== app.convoGen) return;
-    app.convo = convo;
-    if (still() && app.page === "chat" && !app.asleep) await show("chat");
-  }, (err) => console.warn("Conversation:", (err as Error).message));
-  if (c.canReply) await Promise.all([full, ideas(gen)]);
-  else await full;
+  app.pressAfter = 0;
+  const drawn = () => JSON.stringify([app.convo?.texts.length, app.replies, app.repliesError]);
+  const was = drawn();
+  await both;
+  if (gen === app.convoGen && app.page === "chat" && !app.asleep && drawn() !== was) await show("chat");
 }
 
-async function ideas(gen = app.convoGen) {
+async function ideas(gen = app.convoGen, redraw = true) {
   const c = app.convo;
   if (!c) return;
   try {
@@ -1151,7 +1204,7 @@ async function ideas(gen = app.convoGen) {
     app.replies = [];
     app.repliesError = (err as Error).message;
   }
-  if (app.page === "chat" && !app.asleep) await show("chat");
+  if (redraw && app.page === "chat" && !app.asleep) await show("chat");
 }
 
 // Picked or said: get it ready on the Mac (nothing is sent), then wait for the press.
@@ -1261,6 +1314,7 @@ function listOf(title: string, rows: string[]) {
 
 function alertsPage() {
   const list = currentAlerts();
+  app.alertsShown = list;
   const rows = list.length ? list.map((a) => a.label)
     : [!hasEdith() ? "Set the glasses code on your phone" : app.chatsError ? `Couldn't load texts: ${app.chatsError}` : "All clear. Nothing needs you right now."];
   return listOf(alertsTitle(list), rows);
@@ -1268,6 +1322,7 @@ function alertsPage() {
 
 function mailPage() {
   const m = app.mail;
+  app.mailShown = m?.items ?? [];
   const rows = !hasEdith() ? ["Set the glasses code on your phone"]
     : !m ? [app.mailError ? `Couldn't load: ${app.mailError}` : "Loading…"]
     : !m.accounts ? ["No email account on the Mac yet", "Ask Claude to add your Gmail"]
@@ -1400,7 +1455,14 @@ const busyNow = () => app.recording || app.busy || app.countdown > 0 || (app.pag
   || (app.page === "voice" && ["listening", "hearing", "confirm", "thinking", "waiting"].includes(app.step))
   || (app.page === "textsend" && ["listening", "hearing", "drafting", "sending"].includes(app.sendStep));
 
+// Scrolling inside a list isn't reported to the app, so a list page waits at
+// least 5 minutes before it blanks (or longer, if that's the setting).
+const LIST_PAGES: Page[] = ["dash", "appts", "tickets", "todos", "column", "card", "texts", "chat", "alerts", "mail", "pick", "specedit", "panel"];
+const sleepMs = () => (!app.sleepAfter ? 0
+  : 1000 * (LIST_PAGES.includes(app.page) || (app.page === "work" && work.atList()) ? Math.max(app.sleepAfter, 300) : app.sleepAfter));
+
 function armSleep() {
+  app.lastTouch = Date.now();
   if (app.sleepTimer) clearTimeout(app.sleepTimer);
   app.sleepTimer = 0;
   if (!app.sleepAfter) return;
@@ -1410,6 +1472,13 @@ function armSleep() {
 async function goToSleep() {
   if (!app.bridge || app.asleep) return;
   if (busyNow()) return armSleep();
+  // A list page waits longer: come back when its time is up.
+  const left = app.lastTouch + sleepMs() - Date.now();
+  if (left > 50) {
+    if (app.sleepTimer) clearTimeout(app.sleepTimer);
+    app.sleepTimer = setTimeout(() => { goToSleep().catch((err) => console.warn("Sleep:", err)); }, left);
+    return;
+  }
   clearHomeTimer();
   // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
   if (app.page === "notice") { clearNotice(); app.notice = null; app.page = app.back; }
@@ -1773,7 +1842,15 @@ async function onMenu(id: number) {
   }
   if (id === 2) {
     loadHubData(); if (app.page === "hub") work.load(false);
-    if (app.page === "texts") return loadChatsData();
+    // Refresh shows the newest rows of the list on screen, even if Doug was scrolling it.
+    const page = app.page;
+    if (page === "texts") { await loadChatsData(false); return app.page === page ? show(page) : undefined; }
+    if (page === "mail") { await loadMailData(false); return app.page === page ? show(page) : undefined; }
+    if (page === "alerts") { await Promise.all([loadChatsData(false), loadMailData(false), loadData(false)]); return app.page === page ? show(page) : undefined; }
+    if (page === "appts" || page === "tickets" || page === "todos" || page === "column") {
+      await loadData(false);
+      return app.page === page ? show(page) : undefined;
+    }
     if (app.page === "chat" && app.convo) { const c = app.chats?.find((x) => x.id === app.convo!.id); if (c) return openChat(c); }
     return loadData();
   }
@@ -1894,7 +1971,7 @@ async function onEvent(ev: EvenHubEvent) {
   if (app.page === "texts") {
     if (g === "double") return show("hub");
     if (g !== "press") return;
-    const c = app.chats?.[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    const c = app.chatsShown[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
     if (c) return openChat(c);
     if (hasEdith()) return loadChatsData();   // "Couldn't load": press to retry
     return;
@@ -1927,13 +2004,13 @@ async function onEvent(ev: EvenHubEvent) {
   if (app.page === "alerts") {
     if (g === "double") return show("hub");
     if (g !== "press") return;
-    const a = app.alerts[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
+    const a = app.alertsShown[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
     if (!a) return hasEdith() ? openAlerts() : undefined;              // "Couldn't load": press to retry
     return openAlert(a);
   }
   if (app.page === "mail") {
     if (g === "double") return show("hub");
-    const m = app.mail?.items[ev.listEvent?.currentSelectItemIndex ?? 0];
+    const m = app.mailShown[ev.listEvent?.currentSelectItemIndex ?? 0];
     if (g === "press" && m) { app.detail = mailDetail(m); return show("detail"); }
     if (g === "press" && !app.mail && hasEdith()) return loadMailData();
     return;
