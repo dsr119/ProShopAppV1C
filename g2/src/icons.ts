@@ -1,13 +1,16 @@
 // The hub's round app icons, drawn on a canvas in the phone's web view and
 // sent to the glasses as raw 8-bit grey (one byte a pixel; the glasses turn
-// it into their 16 greens). A page can hold at most 4 images of at most
-// 288 x 144, so each image is half a row: two circles with their names.
+// it into their 16 greens). Two images of 288 x 144 (the most a page can hold
+// is four, each at most 288 x 144): the left one holds the first two circles
+// of both rows, the right one the last two. The icons don't show which one is
+// picked (the ▶ ◀ text marker over them does, so a swipe is one text call);
+// only when the pick has rested does the picked circle brighten ("settle").
 import type { AppId, HubApp } from "./hub";
 
-export const TILE_W = 288, TILE_H = 92;
-const R = 27;                         // circle radius
-const CY = 33;                        // circle centre, from the tile's top
-const CX = [72, 216];                 // circle centres across the tile
+export const TILE_W = 288, TILE_H = 144;
+export const TILE_R = 20;              // circle radius
+export const TILE_CY = [24, 105];      // circle centres down the image: 81 px apart = exactly three text lines
+export const TILE_CX = [72, 216];      // circle centres across the image
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -59,46 +62,47 @@ const ICONS: Record<AppId, (c: Ctx) => void> = {
 
 const grey = (v: number) => `rgb(${v},${v},${v})`;
 
-/** Draws one tile (two circles); `selected` is 0, 1 or -1 for neither. */
-export function drawTile(c: Ctx, apps: [HubApp, HubApp], selected: number): void {
+/** Draws one image: four circles (two per row); `selected` 0-3 is the bright one, -1 none. */
+export function drawTile(c: Ctx, apps: HubApp[], selected: number): void {
+  const R = TILE_R;
   c.fillStyle = "#000";
   c.fillRect(0, 0, TILE_W, TILE_H);
   c.lineCap = "round"; c.lineJoin = "round";
   apps.forEach((a, i) => {
     const on = i === selected;
-    const bright = on ? 255 : a.soon ? 55 : 105;
+    const cx = TILE_CX[i % 2], cy = TILE_CY[Math.floor(i / 2)];
+    const bright = on ? 255 : a.soon ? 55 : 120;
     c.save();
-    c.translate(CX[i], CY);
-    // The ring: thick and bright on the one a press opens.
+    c.translate(cx, cy);
+    // The ring: thick and bright on the one the pick has rested on.
     c.strokeStyle = grey(bright);
-    c.lineWidth = on ? 4 : 2;
+    c.lineWidth = on ? 3.5 : 2;
     c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.stroke();
-    if (on) { c.lineWidth = 1; c.strokeStyle = grey(120); c.beginPath(); c.arc(0, 0, R + 5, 0, Math.PI * 2); c.stroke(); }
-    // The icon.
+    // The icon, a little smaller than the 30 px it's drawn for.
     c.strokeStyle = grey(bright); c.fillStyle = grey(bright);
     c.lineWidth = 2;
-    ICONS[a.id](c);
+    c.save(); c.scale(0.8, 0.8); ICONS[a.id](c); c.restore();
     // A count, like a phone's badge.
     if (a.badge) {
-      c.fillStyle = "#000"; c.beginPath(); c.arc(R - 4, -R + 6, 10, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = grey(bright); c.lineWidth = 1.5; c.beginPath(); c.arc(R - 4, -R + 6, 9, 0, Math.PI * 2); c.stroke();
-      c.fillStyle = grey(bright); c.font = "bold 12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
-      c.fillText(a.badge.length > 2 ? "99" : a.badge, R - 4, -R + 7);
+      c.fillStyle = "#000"; c.beginPath(); c.arc(R - 1, -R + 3, 9, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = grey(Math.max(bright, 180)); c.lineWidth = 1.5; c.beginPath(); c.arc(R - 1, -R + 3, 8, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = grey(Math.max(bright, 200)); c.font = "bold 11px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(a.badge.length > 2 ? "99" : a.badge, R - 1, -R + 4);
     }
     c.restore();
     // The name underneath.
-    c.fillStyle = grey(on ? 255 : a.soon ? 70 : 125);
-    c.font = `${on ? "bold " : ""}17px sans-serif`;
+    c.fillStyle = grey(on ? 255 : a.soon ? 70 : 140);
+    c.font = `${on ? "bold " : ""}14px sans-serif`;
     c.textAlign = "center"; c.textBaseline = "alphabetic";
-    c.fillText(a.label, CX[i], TILE_H - 6);
+    c.fillText(a.label, cx, cy + R + 15);
   });
 }
 
 let canvas: HTMLCanvasElement | null = null;
-const drawn = new Map<string, number[]>();   // a swipe back to a ring already drawn needs no new drawing
+const drawn = new Map<string, number[]>();   // a look already drawn needs no new drawing
 
-/** The tile as one byte of grey per pixel, row by row. `key` names the look, for reuse. */
-export function tileBytes(apps: [HubApp, HubApp], selected: number, key = ""): number[] {
+/** The image as one byte of grey per pixel, row by row. `key` names the look, for reuse. */
+export function tileBytes(apps: HubApp[], selected: number, key = ""): number[] {
   const kept = key ? drawn.get(key) : undefined;
   if (kept) return kept;
   canvas ??= Object.assign(document.createElement("canvas"), { width: TILE_W, height: TILE_H });
@@ -161,5 +165,30 @@ export function noticeIconBytes(kind: string, on = true): number[] {
     for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
   }
   solidDrawn.set(key, out);
+  return out;
+}
+
+// The glance page's big clock: the time drawn large, as one picture
+// (the glasses' own font has only one size).
+let clockCanvas: HTMLCanvasElement | null = null;
+export const CLOCK_W = 288, CLOCK_H = 144;
+export function clockBytes(time: string, sub = ""): number[] {
+  clockCanvas ??= Object.assign(document.createElement("canvas"), { width: CLOCK_W, height: CLOCK_H });
+  const c = clockCanvas.getContext("2d", { willReadFrequently: true })!;
+  c.fillStyle = "#000"; c.fillRect(0, 0, CLOCK_W, CLOCK_H);
+  const [hm, ampm = ""] = time.split(" ");
+  c.fillStyle = "#fff"; c.textBaseline = "alphabetic"; c.textAlign = "left";
+  let size = 92;
+  c.font = `bold ${size}px sans-serif`;
+  while (c.measureText(hm).width > CLOCK_W - 52 && size > 40) { size -= 4; c.font = `bold ${size}px sans-serif`; }
+  const w = c.measureText(hm).width;
+  const x = Math.max(0, (CLOCK_W - w - 44) / 2);
+  c.fillText(hm, x, 96);
+  c.font = "bold 22px sans-serif"; c.fillStyle = "rgb(170,170,170)";
+  c.fillText(ampm, x + w + 6, 96);
+  if (sub) { c.font = "18px sans-serif"; c.textAlign = "center"; c.fillText(sub, CLOCK_W / 2, 132); }
+  const rgba = c.getImageData(0, 0, CLOCK_W, CLOCK_H).data;
+  const out = new Array<number>(CLOCK_W * CLOCK_H);
+  for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
   return out;
 }
