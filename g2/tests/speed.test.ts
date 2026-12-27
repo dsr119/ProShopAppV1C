@@ -254,7 +254,8 @@ test("a question that is really a request still waits for a press", () => {
   for (const w of ["What about Friday at 5 for Mike?", "Do we schedule Mike for Friday", "Is there room to drill Mike's ball Friday, log it"]) {
     assert.equal(sendPlan(w), "press", w);
   }
-  assert.equal(sendPlan("What's my schedule today?"), "now");
+  for (const w of ["What's my schedule today?", "What about tomorrow?", "How about South Side?"]) assert.equal(sendPlan(w), "now", w);
+  assert.equal(sendPlan("What about tomorrow?", { answering: true }), "press");
 });
 
 test("an empty voice list isn't remembered: iOS loads its voices late", async () => {
