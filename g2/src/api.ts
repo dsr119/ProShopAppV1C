@@ -5,11 +5,12 @@
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
 import type { MailInfo } from "./alerts";
-import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoMail, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoPlaces, demoReminders, demoReminderSeen, demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoMail, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
 import type { Chat, Conversation } from "./texts";
 import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
 import type { HubInfo } from "./hub";
+import type { Fix, PlaceInfo, PlaceRule, ReminderItem } from "./places";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
 import { snapshotPayload } from "./spec-edit";
 
@@ -261,4 +262,30 @@ export async function sendMirror(e: Edith, shot: unknown): Promise<void> {
 export async function speakOnMac(e: Edith, text: string): Promise<string> {
   if (isDemo()) return "";
   return (await edith<{ audio?: string }>(e, "/app/speak", { text }, 20000)).audio || "";
+}
+
+// Places and location reminders (places.ts). The rules live on the Mac.
+export async function loadPlaces(e: Edith): Promise<{ places: PlaceInfo[]; rules: PlaceRule[] }> {
+  if (isDemo()) return demoPlaces();
+  return edith(e, "/app/places");
+}
+
+export async function savePlace(e: Edith, fix: Fix & { name: string }): Promise<{ say: string }> {
+  if (isDemo()) return { say: `Saved. ${fix.name} is where you are now, give or take 150 meters.` };
+  return edith(e, "/app/places/save", fix);
+}
+
+export async function sendWhere(e: Edith, fix: Fix): Promise<{ ran: number }> {
+  if (isDemo()) return { ran: 0 };
+  return edith(e, "/app/where", fix);
+}
+
+export async function loadReminders(e: Edith): Promise<{ items: ReminderItem[] }> {
+  if (isDemo()) return { items: demoReminders() };
+  return edith(e, "/app/reminders");
+}
+
+export async function reminderSeen(e: Edith, id: number): Promise<void> {
+  if (isDemo()) return demoReminderSeen(id);
+  await edith(e, "/app/reminders/seen", { id });
 }

@@ -19,6 +19,8 @@
     a { color: var(--accent); }
     ul { color: var(--muted); padding-left: 20px; }
     .small { color: var(--muted); font-size: 14px; }
+    .place { margin: 12px 0; } .place button { margin: 6px 8px 0 0; width: auto; padding: 8px 12px; font-size: 14px; }
+    #copyNote, #placesNote { color: var(--accent); margin-top: 12px; min-height: 1.4em; }
     label.check { display: flex; gap: 8px; align-items: center; }
     label.check input { width: auto; margin: 0; }
   </style>
@@ -46,7 +48,7 @@
     </select>
     <label for="edithUrl">EDITH Mac mini</label>
     <input id="edithUrl" type="url" autocomplete="off" placeholder="http://100.125.75.56:8790" />
-    <label class="check"><input id="popups" type="checkbox" checked /> Pop up new texts on the glasses</label>
+    <label class="check"><input id="popups" type="checkbox" checked /> Pop up new texts and reminders on the glasses</label>
     <p class="small">While EDITH is open, a new text shows over whatever is on screen for 15 seconds: press to read and reply, double press for later. It's also in Alerts.</p>
     <label for="voiceMode">Read EDITH's answers out loud</label>
     <select id="voiceMode">
@@ -82,6 +84,34 @@
   <div id="code"></div>
   <button id="done" type="button" hidden>Done</button>
   <div id="workNote"></div>
+  <h2>Places</h2>
+  <p class="small">Reminders for when you get somewhere or leave. To add one, tell EDITH: "When I get back to main building, email me what I did on tickets."</p>
+  <label class="check"><input id="placesOn" type="checkbox" /> Notice when I arrive and leave while EDITH is open</label>
+  <p class="small">While on, your exact location goes to your own Mac mini about once a minute. The Mac keeps only the newest spot and the places you save, never a history. It isn't sent anywhere else.</p>
+  <div id="placesList" class="small"></div>
+  <input id="placeLink" type="text" readonly hidden />
+  <div id="copyNote"></div>
+  <form id="placeSave">
+    <label for="placeName">Save where I am now as</label>
+    <input id="placeName" type="text" autocomplete="off" placeholder="Main building" />
+    <button type="submit">Save this spot</button>
+  </form>
+  <div id="placesNote"></div>
+  <p class="small">Saving sends your exact spot to your Mac mini once.</p>
+  <ul id="placesRules"></ul>
+  <button id="placesRefresh" type="button">Refresh places</button>
+  <details>
+    <summary>Set up the iPhone Shortcut (works with EDITH closed)</summary>
+    <ol>
+      <li>Tap Copy arrive link next to the place.</li>
+      <li>Open Shortcuts, Automation, +, Arrive. Pick the location and set the circle.</li>
+      <li>Choose Run Immediately, then Next, then New Blank Automation.</li>
+      <li>Add "Get Contents of URL" and paste the link. Tap Done.</li>
+      <li>Open the automation once, tap Play, and allow the connection. It should say "OK. EDITH knows you arrived at" the place.</li>
+      <li>For leaving, do the same with Leave and Copy leave link.</li>
+    </ol>
+    <p class="small">Keep Tailscale on. The link can only say you arrived or left; it can't read or change anything. Playing it counts as a real arrival, so reminders for that place will run.</p>
+  </details>
   <h2>Open EDITH from the glasses</h2>
   <ul>
     <li>Once: in the Even app, find the setting that picks which plugins show in the glasses' menu, and turn EDITH on. Keep the Even app and Tailscale running on the phone.</li>
