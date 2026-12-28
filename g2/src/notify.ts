@@ -28,6 +28,7 @@ export interface Notice {
   chatId?: string;
   count?: number;           // texts folded into this one
   keys?: string[];          // every key folded in
+  press?: string;           // what a press does, when it isn't "open" (a short reminder: "done")
   data?: unknown;           // what opening it needs (an email, an appointment's details…)
 }
 
@@ -143,6 +144,6 @@ export function noticeWords(n: Notice, index = 1, total = 1, canReply = false): 
   const who = `${label[n.kind]} · ${n.who}${(n.count ?? 1) > 1 ? ` (${n.count})` : ""}${total > 1 ? ` · ${index} of ${total}` : ""}`;
   const body = n.body.length > 140 ? `${n.body.slice(0, 139)}…` : n.body;
   const what = n.kind === "text" && canReply ? "Press: reply · Hold: say a reply · Double: later"
-    : total > 1 ? "Press: open · Swipe: next · Double: later" : "Press: open · Double: later";
+    : total > 1 ? `Press: ${n.press ?? "open"} · Swipe: next · Double: later` : `Press: ${n.press ?? "open"} · Double: later`;
   return `${who}\n${body}\n${what}`;
 }

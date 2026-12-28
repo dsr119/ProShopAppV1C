@@ -6,11 +6,12 @@
 import { apptDetail, clip, fitItem, inHouse, shortTime, type Appointment, type Place } from "./shop.ts";
 import type { Chat } from "./texts.ts";
 import type { Todo } from "./todo.ts";
+import { reminderLabel, type ReminderItem } from "./places.ts";
 
 export interface MailItem { n: number; from: string; subject: string; summary: string; urgent: boolean; account?: string; at: string }
 export interface MailInfo { accounts: number; items: MailItem[] }
 
-export type AlertKind = "text" | "waiting" | "mail" | "appt" | "todo";
+export type AlertKind = "text" | "waiting" | "mail" | "appt" | "todo" | "place";
 
 export interface Alert {
   key: string;
@@ -21,6 +22,7 @@ export interface Alert {
   todo?: Todo;
   mail?: MailItem;
   detail?: string;          // for appointments: the details page
+  reminder?: ReminderItem;  // a place reminder that went off
 }
 
 /** What Doug has already dealt with on the glasses, kept on the phone. */
@@ -75,9 +77,12 @@ const first = (name: string) => (/^[+\d(]/.test(name) ? name : name.split(" ")[0
 
 export function buildAlerts(p: {
   chats: Chat[] | null; seen: Seen; todos: Todo[] | null; appts: Appointment[]; place: Place;
-  mail: MailInfo | null; now: Date; today: string; nowTime: string; rules?: WaitRules;
+  mail: MailInfo | null; now: Date; today: string; nowTime: string; rules?: WaitRules; reminders?: ReminderItem[];
 }): Alert[] {
   const out: Alert[] = [];
+  for (const r of p.reminders || []) {
+    out.push({ key: `r:${r.id}`, kind: "place", rank: 1.5, reminder: r, label: fitItem(reminderLabel(r)) });
+  }
   for (const c of p.chats || []) {
     const shop = c.shop ? "Shop · " : "";
     const said = clip(c.last.text, 60);

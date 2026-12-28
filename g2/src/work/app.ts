@@ -45,6 +45,8 @@ export interface WorkHost {
   note: (msg: string) => void;
   /** The ticket counts changed (the hub's list shows them). */
   changed: () => void;
+  /** A screen where a press checks something off is up: a press meant for the list doesn't count. */
+  holdPresses: () => void;
 }
 
 export function createWorkTickets(host: WorkHost) {
@@ -211,6 +213,14 @@ export function createWorkTickets(host: WorkHost) {
       await show("list");
       await load(true);
     },
+    /** Straight to one ticket (its pop-up was pressed); the list if it's gone. */
+    async openTicket(id: number) {
+      s.open = s.view.list?.mine.find((t) => t.id === id) ?? null;
+      await show(s.open ? "ticket" : "list");
+      host.holdPresses();
+    },
+    /** Doug's open tickets as last loaded, for the pop-up on the glasses (never sent anywhere). null before the first load. */
+    mine: (): Ticket[] | null => (s.view.list?.connected ? s.view.list.mine : null),
     /** The list or ticket screen as it stands, to draw under EDITH's pop-up. */
     layout: () => (s.page === "ticket" && s.open ? ticketPage() : listPage()),
     /** Redraws whatever was on screen (after the lenses wake). */
@@ -229,7 +239,7 @@ export function createWorkTickets(host: WorkHost) {
         if (g === "double") return host.exit();
         if (g !== "press") return;
         const t = s.rows[index];
-        if (t) { s.open = t; return show("ticket"); }
+        if (t) { s.open = t; await show("ticket"); return host.holdPresses(); }
         if (host.hasEdith() && (!s.view.list || s.view.offline)) return load(true, true);   // "Loading…"/"offline": press to retry
         return;
       }

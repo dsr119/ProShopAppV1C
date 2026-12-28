@@ -82,6 +82,7 @@
 // The phone screen holds the settings: the Mac mini's address and
 // glasses code, and the house.
 import {
+  AppLocationAccuracy,
   AudioInputSource,
   OsEventTypeList,
   waitForEvenAppBridge,
@@ -90,8 +91,9 @@ import {
 } from "@evenrealities/even_hub_sdk";
 import { sendMirror, speakOnMac, ask, sendTiming, EDITH_DEFAULT_URL, loadMail, findBowlers, loadAppointments, loadBoard, loadHub, loadSpecSheet, loadTickets, saveSpecSheet, loadTodos,
   moveCard, screenWish, setTodoDone, draftReply, loadChat, loadChats, sendReply, suggestReplies,
-  transcribe, type Edith, type SpecBowler } from "./api";
+  transcribe, type Edith, type SpecBowler , loadPlaces, loadReminders, reminderSeen, savePlace, sendWhere } from "./api";
 import { isDemo } from "./demo";
+import { createPlaces, isLong, reminderDetail, reminderWords, type ReminderItem } from "./places";
 import { alertsTitle, applySeen, buildAlerts, mailDetail, mailLabel, newArrivals, newestAt, noSeen, readSeen, shopNowTime,
   trimSeen, type Alert, type MailInfo } from "./alerts";
 import { EarlyHearing, wakeSplit } from "./listen";
@@ -106,11 +108,12 @@ import { Ticker, countdownBar, levelBar, pcmLevel, thinkingDots } from "./motion
 import { chatLabel, chatsTitle, convoAll, convoText, replyActions, sendText, unreadChats,
   type Chat, type Conversation, type ReplyAction, type SendStep } from "./texts";
 import { createWorkTickets, type WorkGesture } from "./work/app";
+import { rowLabel } from "./work/tickets";
 import { Mirror, mirrored } from "./mirror";
 import { painted, type Painter } from "./paint";
 import { diffLayout, staleTitle } from "./layout-diff";
 import { Notices, NOTICE_SHOW_MS, fromPerson, noticeWords, type Notice } from "./notify";
-import { appointmentRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
+import { appointmentRows, capRows, dashAppointments, dashTickets, fitItem, fitPage, longDate, shopSummary, shopToday, ticketRows, toBase64,
   type Appointment, type Place, type Row, type Ticket } from "./shop";
 import { fingerHole, fingerMiddle, fingerPitch, firstSpanMode, nameQueries, nextSpanMode, pickLabel, spanBox, spanSelector,
   specParts, specRequest, specTitle, thumbHole, thumbInsert, thumbPitch, titleCase,
@@ -153,6 +156,7 @@ const app = {
   bridge: null as EvenAppBridge | null,
   painter: null as Painter | null,   // every drawing call goes through it, one at a time
   pressAfter: 0,            // presses before this (ms, performance.now) are ignored: the screen just changed
+  doubleAfter: 0,           // the same for double presses (only a new pop-up holds those)
   page: "hub" as Page,
   back: "hub" as Page,      // where press / double press returns from details or EDITH
   root: "hub" as "hub" | "dash",   // where To-do and spec sheets go back to: the hub, or Pro Shop's dashboard
@@ -259,6 +263,7 @@ const app = {
   noticeOf: [1, 1] as [number, number],   // "1 of 3"
   noticeGen: 0,                  // bumps with every pop-up, so an old blink stops
   noticeTimer: 0 as ReturnType<typeof setTimeout> | 0,
+  noticeBack: "hub" as Page,     // the page under the pop-up: "later" goes back to it
   noticeWoke: false,             // the pop-up lit a sleeping screen: it goes back to sleep after
   quietUntil: 0,                 // the quiet hour (quick panel): nothing pops up but reminders and appointments
   mailKnown: null as Set<number> | null,   // urgent emails already seen, so only new ones pop up
@@ -314,7 +319,19 @@ const work = createWorkTickets({
   exit: () => show("hub"),
   active: () => app.page === "work" && !app.asleep,
   note: (msg) => { const n = document.querySelector<HTMLElement>("#workNote"); if (n) n.textContent = msg; },
-  changed: () => { if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
+  changed: () => { postTicketNotices(); if (app.page === "hub" && !app.asleep) redrawHub().catch((err) => console.warn("Hub:", err)); },
+  holdPresses: () => holdPresses(600),
+});
+
+// Places and location reminders: the rules live on the Mac; see places.ts.
+const places = createPlaces({
+  location: async () => app.bridge?.getAppLocation({ accuracy: AppLocationAccuracy.Medium, timeoutMs: 8000 }) ?? null,
+  api: { places: () => loadPlaces(edith()), save: (fix) => savePlace(edith(), fix), where: (fix) => sendWhere(edith(), fix),
+    reminders: () => loadReminders(edith()), seen: (id) => reminderSeen(edith(), id) },
+  ready: hasEdith,
+  popUp: (item) => popPlace(item),
+  changed: () => { if (app.asleep) return; if (app.page === "hub") redrawHub().catch(() => {}); else if (app.page === "alerts") refresh("alerts").catch(() => {}); },
+  store: { get: async (k) => (await app.bridge?.getLocalStorage(k)) || "", set: async (k, v) => { await app.bridge?.setLocalStorage(k, v); } },
 });
 
 function menu() {
@@ -369,7 +386,7 @@ function currentApps(): HubApp[] {
 
 function currentAlerts(): Alert[] {
   app.alerts = buildAlerts({ chats: app.chats, seen: app.seen, todos: app.todos, appts: app.appts, place: app.place, mail: app.mail,
-    now: new Date(), today: shopToday(), nowTime: shopNowTime() });
+    now: new Date(), today: shopToday(), nowTime: shopNowTime(), reminders: places.items() });
   return app.alerts;
 }
 
@@ -612,7 +629,7 @@ async function onPanel(act: PanelAct | undefined) {
     await loadData(false);
     return show("hub");
   }
-  if (act === "blank") { app.page = "hub"; return goToSleep(); }
+  if (act === "blank") { app.page = "hub"; await goToSleep(true); return app.asleep ? undefined : show("hub"); }
   if (act === "exit") {
     // Choosing it here is the confirmation, so no exit dialog (cancelling that can stop pictures until a restart).
     await app.bridge?.imuControl(false).catch(() => {});
@@ -663,7 +680,8 @@ async function endGlance() {
   app.glanceTimer = 0;
   if (app.page !== "glance") return;
   app.page = app.glanceFrom;
-  await goToSleep();
+  await goToSleep(true);
+  if (!app.asleep) await show(app.page);
 }
 
 function leaveGlance() {
@@ -767,7 +785,7 @@ async function reconnected() {
   if (app.hubPlain) app.hubPlain = false;
   if (app.handsFree || app.recording) app.bridge?.audioControl(true, AudioInputSource.Glasses).catch(() => {});
   app.imuPace = -1;
-  if (app.asleep) { app.asleep = false; await goToSleep(); }
+  if (app.asleep) { app.asleep = false; await goToSleep(true); }
   else await show(app.page === "glance" ? app.glanceFrom : app.page);
   syncImu(true);
 }
@@ -776,6 +794,7 @@ async function openWork() {
   if (app.asleep) app.asleep = false;
   armSleep();
   clearHomeTimer();
+  dropNotice();
   app.page = "work";
   await work.enter();
 }
@@ -896,8 +915,9 @@ async function redrawBoard() {
 function columnPage() {
   const today = shopToday();
   const f = app.focus === 0 ? 2 : app.focus;
-  app.cards = app.board ? cardsIn(app.board, columnOf(f).status) : [];
-  const items = app.cards.length ? app.cards.map((c) => cardLabel(c, today)) : ["Nothing in this column"];
+  const { shown, rows } = capRows(app.board ? cardsIn(app.board, columnOf(f).status) : [], (c) => cardLabel(c, today));
+  app.cards = shown;
+  const items = shown.length ? rows : ["Nothing in this column"];
   return {
     containerTotalNum: 2,
     textObject: [text(1, "title", 0, 32, app.board ? columnTitle(f, app.board) : "", 0, { textColor: 3 })],
@@ -913,8 +933,8 @@ function columnPage() {
 // A card: what's on it up top, then a list of what to do with it.
 function cardPage() {
   const c = app.card!;
-  app.actions = cardActions(c);
-  const items = app.actions.map((a) => a.label);
+  const { shown, rows: items } = capRows(cardActions(c), (a) => a.label);
+  app.actions = shown;
   return {
     containerTotalNum: 2,
     textObject: [box(1, "card", 0, 0, W, 86, cardText(c, shopToday()))],
@@ -1216,8 +1236,7 @@ async function onSpecEditGesture(g: Gesture, index: number) {
     }
     if (g !== "press") return;
     app.editStep = unchanged(app.editField!, app.spec.snapshot, app.wheel[app.wheelAt]) ? "same" : "review";
-    await show("specreview");
-    return holdPresses();   // "Press: save" just appeared
+    return drawForPress(() => show("specreview"));   // "Press: save"
   }
   if (app.page === "specreview") {
     if (app.editStep === "saving") return;
@@ -1258,8 +1277,7 @@ async function onSpokenChange(ch: ReturnType<typeof spokenChange> & object) {
   }
   app.wheelAt = ch.index;
   app.editStep = unchanged(ch.field, app.spec!.snapshot, ch.value) ? "same" : "review";
-  await show("specreview");
-  return holdPresses();
+  return drawForPress(() => show("specreview"));
 }
 
 // Saved only here, after the press on old → new. The sheet is read again
@@ -1299,7 +1317,7 @@ async function show(page: Page) {
   // own screens come back to its list).
   const over = (p: Page) => p === "voice" || p === "detail" || p === "notice" || p === "panel" || p === "glance";
   if (over(page) && !over(app.page)) app.back = app.page;
-  if (page !== "notice") clearNotice();
+  if (page !== "notice") dropNotice();
   if (app.page === "glance") leaveGlance();
   app.page = page;
   app.layoutShown = "";
@@ -1500,6 +1518,7 @@ async function cardAction(a: CardAction | undefined) {
       app.card = { ...c, tasks };
       if (app.board) app.board = { ...app.board, projects: app.board.projects.map((p) => (p.id === c.id ? app.card! : p)) };
       await show("card");
+      holdPresses(600);
       if (!isDemo()) loadTodoData(false);
     }
   } catch (err) {
@@ -1531,11 +1550,12 @@ async function toggleTodo() {
 // ---------------------------------------------------------------------------
 
 function textsPage() {
-  app.chatsShown = app.chats ?? [];
+  const { shown, rows: labels } = capRows(app.chats ?? [], (c) => chatLabel(c));
+  app.chatsShown = shown;
   // Seen in the list: they won't pop up as well.
   if (app.notices.markKeys(app.chatsShown.filter((c) => c.unread && !c.last.me).map((c) => `t:${c.id}:${c.last.at}`))) saveShown();
   const rows = !hasEdith() ? ["Set the glasses code on your phone"]
-    : app.chats ? (app.chats.length ? app.chats.map((c) => chatLabel(c)) : ["No texts in the last 30 days"])
+    : app.chats ? (app.chats.length ? labels : ["No texts in the last 30 days"])
     : [app.chatsError ? `Couldn't load: ${app.chatsError}` : "Loading…"];
   return {
     containerTotalNum: 2,
@@ -1665,8 +1685,7 @@ async function readyReply(words: string) {
   try {
     const d = await draftReply(edith(), c.id, app.draft.text);
     app.draft = { token: d.token, name: d.name, text: d.text };
-    await refreshSend("ready");
-    holdPresses();   // "Press: send" just appeared: a press already on its way doesn't count
+    await drawForPress(() => refreshSend("ready"));   // "Press: send": a press already on its way doesn't count
   } catch (err) {
     app.sendNote = (err as Error).message;
     await refreshSend("error");
@@ -1711,8 +1730,9 @@ async function startDictation(holdToTalk: boolean) {
   app.levels = [];
   syncImu();
   app.draft = { token: "", name: app.convo.name, text: "" };
-  await refreshSend("listening");
-  if (!app.handsFree) await app.bridge.audioControl(true, AudioInputSource.Glasses);
+  // The mic opens with the draw, not after it: a quick release must find it open to close it.
+  const mic = app.handsFree ? Promise.resolve(true) : app.bridge.audioControl(true, AudioInputSource.Glasses);
+  await Promise.all([mic, refreshSend("listening")]);
 }
 
 async function stopDictation() {
@@ -1763,21 +1783,23 @@ function listOf(title: string, rows: string[]) {
 }
 
 function alertsPage() {
-  const list = currentAlerts();
+  const all = currentAlerts();
+  const { shown: list, rows: labels } = capRows(all, (a) => a.label);
   app.alertsShown = list;
   if (app.notices.markKeys(list.map((a) => a.key))) saveShown();
-  const rows = list.length ? list.map((a) => a.label)
+  const rows = list.length ? labels
     : [!hasEdith() ? "Set the glasses code on your phone" : app.chatsError ? `Couldn't load texts: ${app.chatsError}` : "All clear. Nothing needs you right now."];
-  return listOf(alertsTitle(list), rows);
+  return listOf(alertsTitle(all), rows);
 }
 
 function mailPage() {
   const m = app.mail;
-  app.mailShown = m?.items ?? [];
+  const { shown, rows: labels } = capRows(m?.items ?? [], mailLabel);
+  app.mailShown = shown;
   const rows = !hasEdith() ? ["Set the glasses code on your phone"]
     : !m ? [app.mailError ? `Couldn't load: ${app.mailError}` : "Loading…"]
     : !m.accounts ? ["No email account on the Mac yet", "Ask Claude to add your Gmail"]
-    : m.items.length ? m.items.map(mailLabel) : ["Nothing worth a look in 2 days"];
+    : m.items.length ? labels : ["Nothing worth a look in 2 days"];
   const urgent = m ? m.items.filter((i) => i.urgent).length : 0;
   return listOf(`EMAIL${urgent ? ` · ${urgent} urgent` : ""} · read-only · double: back`, rows);
 }
@@ -1816,13 +1838,15 @@ async function openAlert(a: Alert) {
     return c ? openChat(c, "alerts") : openAlerts();
   }
   if (a.mail) { app.detail = mailDetail(a.mail); return show("detail"); }
+  if (a.reminder) { places.done(a.reminder.id); app.detail = reminderDetail(a.reminder); return show("detail"); }
   if (a.detail) { app.detail = a.detail; return show("detail"); }
   if (a.todo) {
     const rows = todoRows(app.todos || [], shopToday());
     app.todoRows = rows;
     app.todo = a.todo;
     app.todoFrom = "alerts";
-    return show("todo");
+    await show("todo");
+    return holdPresses(600);   // a press ticks it off: not one meant for the list
   }
 }
 
@@ -1850,9 +1874,26 @@ async function settle(c: Conversation) {
   await show(app.chatFrom === "alerts" ? "alerts" : "texts");
 }
 
+/** The pop-up is gone from the screen, however that happened. */
+function dropNotice() {
+  clearNotice();
+  app.notice = null;
+  app.noticeGen++;
+  app.noticeWoke = false;
+}
+
 function clearNotice() {
   if (app.noticeTimer) clearTimeout(app.noticeTimer);
   app.noticeTimer = 0;
+}
+
+// A place reminder that went off. It stays unseen on the Mac (and in Alerts)
+// until Doug presses it: "later" and no answer both leave it there.
+function popPlace(item: ReminderItem): boolean {
+  const { who, body, long } = reminderWords(item);
+  postNotice({ key: `r:${item.id}`, kind: "place", who, body, press: long ? "read" : "done", at: Date.parse(item.at) || Date.now(),
+    level: app.popups ? "now" : "quiet", data: item });
+  return true;
 }
 
 // Not over a recording, a send, a number being changed, or EDITH answering.
@@ -1898,10 +1939,17 @@ async function showNotice(n: Notice, index = 1, total = 1) {
   saveShown();
   app.notice = n;
   app.noticeOf = [index, total];
-  if (app.page !== "notice") app.noticeWoke = app.asleep;
+  if (app.page !== "notice") {
+    // "Later" goes back to exactly this page (the glance goes back to blank).
+    const glance = app.page === "glance";
+    app.noticeWoke = app.asleep || glance;
+    app.noticeBack = glance ? app.glanceFrom : app.page;
+    if (glance) app.back = app.glanceFrom;
+  }
   const gen = ++app.noticeGen;
   await show("notice");
   holdPresses();   // a press already on its way was meant for the page underneath
+  app.doubleAfter = app.pressAfter;
   armSleep();
   clearNotice();
   app.noticeTimer = setTimeout(() => { dismissNotice().catch((err) => console.warn("Pop-up:", err)); }, NOTICE_SHOW_MS);
@@ -1923,35 +1971,44 @@ async function dismissNotice() {
   app.noticeWoke = false;
   // More waiting: the next one gets its turn.
   const next = app.notices.next({ ...noticeCtx(), free: true, screenOn: !woke });
-  if (next) return showNotice(next.notice, next.index, next.total);
+  if (next) { app.noticeWoke = woke; return showNotice(next.notice, next.index, next.total); }
   if (woke) {
-    app.page = app.back;
-    await goToSleep();
+    app.page = app.noticeBack;
+    await goToSleep(true);
     // Something keeps the screen awake (a countdown, a recording): show where he was.
-    if (!app.asleep) return show(app.back);
+    if (!app.asleep) return show(app.noticeBack);
     return;
   }
-  return show(app.back);
+  return show(app.noticeBack);
 }
 
 /** A press on the pop-up: straight to the thing itself. */
 async function openNotice(n: Notice) {
-  clearNotice();
-  app.notice = null;
-  app.noticeGen++;
-  app.noticeWoke = false;
+  if (n.kind === "place") {
+    const r = n.data as ReminderItem;
+    places.done(r.id).catch((err) => console.warn("Place reminders:", err));
+    if (!isLong(r)) return dismissNotice();
+  }
+  if (n.kind === "ticket" && typeof n.data === "number") {
+    dropNotice();
+    app.page = "work";
+    return work.openTicket(n.data);
+  }
+  dropNotice();
   if (n.kind === "text") {
     const c = app.chats?.find((x) => x.id === n.chatId);
     return c ? openChat(c, "notice") : openTexts();
   }
   if (n.kind === "edith") {
-    const d = n.data as { asked: string; said: string } | undefined;
+    const d = n.data as { asked: string; said: string; open?: () => Promise<unknown> } | undefined;
+    if (d?.open) return d.open();
     if (d && !app.log.includes(`EDITH: ${d.said}`)) { app.log = [`You: ${d.asked}`, `EDITH: ${d.said}`]; }
     if (app.step === "thinking" || app.step === "hearing") { /* a newer question is still on its way */ } else app.step = "answer";
     app.done = true;
     return show("voice");
   }
   if (n.kind === "mail" && n.data) { app.detail = mailDetail(n.data as MailItemLike); return show("detail"); }
+  if (n.kind === "place") { app.detail = reminderDetail(n.data as ReminderItem); return show("detail"); }
   app.detail = typeof n.data === "string" ? n.data : `${n.who}\n\n${n.body}`;
   return show("detail");
 }
@@ -1961,16 +2018,14 @@ type MailItemLike = Parameters<typeof mailDetail>[0];
 async function replyToNotice(n: Notice) {
   const c = app.chats?.find((x) => x.id === n.chatId);
   if (!c?.canReply) return;
-  clearNotice();
-  app.notice = null;
-  app.noticeGen++;
-  app.noticeWoke = false;
+  dropNotice();
   const gen = ++app.convoGen;
   app.chatFrom = app.back;
   markSeen(c, c.last.at).catch(() => {});
   app.convo = { id: c.id, name: c.name, group: c.group, canReply: c.canReply, texts: [c.last] };
   app.replies = null;
-  loadChat(edith(), c.id).then((cv) => { if (gen === app.convoGen) app.convo = cv; }).catch(() => {});
+  loadChat(edith(), c.id).then((cv) => { if (gen === app.convoGen) app.convo = cv; }).catch(() => {})
+    .then(() => (gen === app.convoGen ? ideas(gen) : undefined)).catch(() => {});
   return startDictation(true);
 }
 
@@ -1992,6 +2047,19 @@ async function pollTexts() {
   if (app.asleep || app.page === "notice") return;
   if (app.page === "hub") await redrawHub();
   else if (app.page === "texts" || app.page === "alerts") await refresh(app.page);
+}
+
+// A ticket that's new on Doug's list since the last look: a "soon" notice, on the glasses only.
+let ticketsKnown: Set<number> | null = null;
+function postTicketNotices() {
+  const mine = work.mine();
+  if (!mine) return;
+  const known = ticketsKnown;
+  ticketsKnown = new Set([...(known ?? []), ...mine.map((t) => t.id)]);
+  if (!known || app.page === "work") return;   // the first look, or he's looking at the list
+  for (const t of mine) {
+    if (!known.has(t.id)) postNotice({ key: `w:${t.id}`, kind: "ticket", who: `#${t.id}`, body: rowLabel(t).replace(/^\d+ /, ""), at: Date.now(), level: "soon", data: t.id });
+  }
 }
 
 // Urgent email that's new since the last look: a "soon" notice.
@@ -2043,19 +2111,20 @@ function armSleep() {
   app.sleepTimer = setTimeout(() => { goToSleep().catch((err) => console.warn("Sleep:", err)); }, app.sleepAfter * 1000);
 }
 
-async function goToSleep() {
+/** Blanks the lenses. `force`: now, however recently he touched something (Blank the screen, a pop-up that lit them). */
+async function goToSleep(force = false) {
   if (!app.bridge || app.asleep) return;
   if (busyNow()) return armSleep();
   // A list page waits longer: come back when its time is up.
   const left = app.lastTouch + sleepMs() - Date.now();
-  if (left > 50) {
+  if (!force && left > 50) {
     if (app.sleepTimer) clearTimeout(app.sleepTimer);
     app.sleepTimer = setTimeout(() => { goToSleep().catch((err) => console.warn("Sleep:", err)); }, left);
     return;
   }
   clearHomeTimer();
   // EDITH's answer or a detail card isn't worth coming back to; the lists and sheets are.
-  if (app.page === "notice") { clearNotice(); app.notice = null; app.page = app.back; }
+  if (app.page === "notice") { dropNotice(); app.page = app.noticeBack; }
   if (app.page === "glance") { leaveGlance(); app.page = app.glanceFrom; }
   if (app.page === "panel") app.page = "hub";
   if (app.page === "voice" || app.page === "detail" || app.page === "todo" || app.page === "card" || app.page === "textsend") {
@@ -2116,6 +2185,7 @@ async function startRecording(holdToTalk: boolean) {
   turnClock.begin(app.turnId);
   app.recording = true;
   app.holdToTalk = holdToTalk;
+  app.heard = "";
   app.chunks = [];
   app.bytes = 0;
   app.levels = [];
@@ -2186,7 +2256,7 @@ async function stopRecording() {
   if (planFor(app.heard, false) === "now") return sendHeard();
   app.step = "confirm";
   app.countdown = 0;
-  await refreshVoice();
+  await drawForPress(refreshVoice);
 }
 
 /** Double while recording: changed his mind, nothing is sent. */
@@ -2258,6 +2328,7 @@ async function sendHeard() {
     app.step = "error";
     app.log.push(`Couldn't reach EDITH: ${(err as Error).message}`);
     talk("Sorry, I couldn't reach EDITH.");
+    if (app.page !== "voice") postEdithAnswer(turnId, said, "I couldn't be reached. Ask again in a moment.");
   }
   app.heard = "";
   await paintVoice();
@@ -2287,43 +2358,63 @@ async function openSpec(name: string) {
   }
   app.heard = `Spec sheet: ${titleCase(name)}`;
   app.step = "thinking";
+  const turn = app.turnId;
   await refreshVoice();
+  if (turn !== app.turnId) return;
   app.heard = "";
   try {
     // The whole name first; if Deepgram spelled it oddly, the last name, then the first.
     let found: SpecBowler[] = [];
     for (const q of nameQueries(name)) {
       found = await findBowlers(q);
+      if (turn !== app.turnId) return;   // Doug is already saying something else
       if (found.length) break;
     }
     const withSpecs = found.filter((b) => b.has_specs);
     app.done = true;
-    if (!found.length) return specMessage(said, `I couldn't find a bowler named ${titleCase(name)}.`);
+    if (!found.length) return specMessage(said, `I couldn't find a bowler named ${titleCase(name)}.`, turn);
     if (!withSpecs.length) {
       return specMessage(said, found.length === 1
         ? `${found[0].name} has no digital spec sheet yet.`
-        : `None of the ${found.length} bowlers called ${titleCase(name)} has a digital spec sheet yet.`);
+        : `None of the ${found.length} bowlers called ${titleCase(name)} has a digital spec sheet yet.`, turn);
     }
-    if (withSpecs.length === 1) return showSheet(withSpecs[0], said);
+    if (withSpecs.length === 1) return await showSheet(withSpecs[0], said, turn);
     app.bowlers = withSpecs.slice(0, 20);
+    if (app.page !== "voice") return specReady(turn, said, `${withSpecs.length} bowlers match ${titleCase(name)}. Open to pick one.`, () => show("pick"));
     return show("pick");
   } catch (err) {
-    return specMessage(said, `Couldn't reach the spec sheets: ${(err as Error).message}`);
+    return specMessage(said, `Couldn't reach the spec sheets: ${(err as Error).message}`, turn);
   }
 }
 
-async function specMessage(said: string, say: string) {
+// He went back while it was looked up: it arrives as a pop-up instead of taking over the screen.
+function specReady(turn: string, asked: string, said: string, open?: () => Promise<unknown>) {
+  app.step = "answer";
+  app.done = true;
+  postNotice({ key: `e:${turn}`, kind: "edith", who: "EDITH", body: said, at: Date.now(), level: "now", data: { asked, said, open } });
+}
+
+/** `turn`: the question this answers; left out when Doug is waiting on this very screen. */
+async function specMessage(said: string, say: string, turn = "") {
+  if (turn && turn !== app.turnId) return;
   app.log.push(`You: ${said}`, `EDITH: ${say}`);
   talk(say);
   app.done = true;
   app.step = "answer";
+  if (turn && app.page !== "voice") return specReady(turn, said, say);
   if (app.handsFree) armHomeTimer();
   return refreshVoice();
 }
 
-async function showSheet(bowler: SpecBowler, said: string) {
+async function showSheet(bowler: SpecBowler, said: string, turn = "") {
   const sheet = await loadSpecSheet(bowler);
-  if (!sheet) return specMessage(said, `${bowler.name} has no digital spec sheet yet.`);
+  if (turn && turn !== app.turnId) return;
+  if (!sheet) return specMessage(said, `${bowler.name} has no digital spec sheet yet.`, turn);
+  if (turn && app.page !== "voice") return specReady(turn, said, `${bowler.name}'s spec sheet is ready.`, () => openSheet(bowler, sheet));
+  return openSheet(bowler, sheet);
+}
+
+async function openSheet(bowler: SpecBowler, sheet: NonNullable<Awaited<ReturnType<typeof loadSpecSheet>>>) {
   app.spec = sheet;
   app.specBowler = bowler;
   app.specPart = 0;
@@ -2378,6 +2469,18 @@ function clearHomeTimer() {
   app.homeTimer = 0;
 }
 
+/** Only "Hey EDITH" and then nothing: close the box again. */
+function armWaitTimer(ms = WAKE_WAIT_MS) {
+  clearHomeTimer();
+  app.homeTimer = setTimeout(() => {
+    app.homeTimer = 0;
+    if (app.step !== "waiting") return;
+    if (app.busy || app.catcher.inFlight) return armWaitTimer(1000);   // working out what he just said
+    app.step = "answer";
+    if (app.page === "voice") show(app.back).catch(() => {});
+  }, ms);
+}
+
 function armHomeTimer() {
   clearHomeTimer();
   app.homeTimer = setTimeout(() => {
@@ -2392,12 +2495,24 @@ async function confirmThenSend(words: string, seconds = COUNTDOWN) {
   app.step = "confirm";
   app.countdown = seconds;
   app.countdownEnd = Date.now() + seconds * 1000;
-  await refreshVoice();
-  app.countdownTimer = setInterval(() => {
+  const turn = app.turnId;
+  // Sent, stopped, or talking again: this countdown is over.
+  const on = () => app.step === "confirm" && app.turnId === turn && !app.recording && app.countdown > 0;
+  await drawForPress(refreshVoice);
+  if (!on()) return;
+  const timer = setInterval(() => {
+    if (!on() || app.countdownTimer !== timer) { clearInterval(timer); return; }
+    if (app.page !== "voice") {   // he's somewhere else: nothing goes unseen
+      stopCountdown();
+      app.heard = "";
+      app.step = "answer";
+      return;
+    }
     app.countdown -= 1;
-    if (app.countdown <= 0) { sendHeard(); return; }
-    paintVoice();
+    if (app.countdown <= 0) { sendHeard().catch((err) => console.warn("EDITH:", err)); return; }
+    paintVoice().catch(() => {});
   }, 1000);
+  app.countdownTimer = timer;
 }
 
 // Busy screens don't listen: a phrase said over a countdown or while EDITH is
@@ -2408,12 +2523,13 @@ const listening = () => app.handsFree && !app.recording && !app.busy
 async function onPhrase(chunks: Uint8Array[], guess: Promise<string> | null = null) {
   app.busy = true;
   const endedAt = Date.now();
+  const spokenMs = (chunks.reduce((n, c) => n + c.length, 0) / 32000) * 1000;
   const before = app.turnId;
   try {
     // The words may already be on their way (worked out at the first 500 ms of quiet).
     const words = guess ? await guess : (await transcribe(edith(), toBase64(chunks))).heard || "";
     if (!words || app.recording || app.turnId !== before) return;   // a hold started meanwhile
-    const awaiting = Date.now() < app.awaitUntil;
+    const awaiting = endedAt - spokenMs < app.awaitUntil;   // he started in time
     const w = wakeSplit(words);
     if (!w.woke && !awaiting) return;   // talk that isn't for EDITH
     const command = w.woke ? w.rest : words;
@@ -2423,13 +2539,13 @@ async function onPhrase(chunks: Uint8Array[], guess: Promise<string> | null = nu
       if (!awaiting) newConversationIfDone();
       app.awaitUntil = Date.now() + WAKE_WAIT_MS;
       app.step = "waiting";
+      armWaitTimer();
       return refreshVoice();
     }
     if (!awaiting) newConversationIfDone();
     app.awaitUntil = 0;
     armSleep();
     app.turnId = newTurnId();
-    const spokenMs = (chunks.reduce((n, c) => n + c.length, 0) / 32000) * 1000;
     turnClock.begin(app.turnId, endedAt - spokenMs);
     turnClock.mark(app.turnId, "release", endedAt - HANDS_FREE_QUIET_MS);
     turnClock.mark(app.turnId, "heard");
@@ -2521,9 +2637,16 @@ function gestureOf(ev: EvenHubEvent): Gesture {
 }
 
 const swipeGate = new SwipeGate();
-const pressReady = () => (!app.painter || app.painter.pageOn()) && performance.now() >= app.pressAfter;
+// A double only ever goes back or cancels, so it also works when a page never made it to the glasses.
+const pressReady = (g: Gesture) => (!app.painter || app.painter.pageOn() || (g === "double" && app.painter.settled()))
+  && performance.now() >= (g === "double" ? app.doubleAfter : app.pressAfter);
 /** Presses wait this long after something that a stray press could act on appears. */
 const holdPresses = (ms = 400) => { app.pressAfter = performance.now() + ms; };
+/** Draws a screen where a press sends or saves: presses count only once it's really there, plus a moment. */
+async function drawForPress(draw: () => Promise<unknown>) {
+  app.pressAfter = Infinity;
+  try { await draw(); } finally { holdPresses(); }
+}
 
 async function onMenu(id: number) {
   if (id === 1) {
@@ -2589,7 +2712,7 @@ async function handleEvent(ev: EvenHubEvent) {
   armSleep();
   // A press acts only on what is really on the glasses: not on a page still
   // on its way, nor in the moment after a pop-up or a "Press: send" appears.
-  if ((g === "press" || g === "double") && !pressReady()) return;
+  if ((g === "press" || g === "double") && !pressReady(g)) return;
 
   // Work Tickets runs its own screens; holding on its list still talks to EDITH.
   if (app.page === "work" && !(g === "hold" && work.atList())) {
@@ -2673,7 +2796,7 @@ async function handleEvent(ev: EvenHubEvent) {
   if (app.page === "column") {
     if (g === "double") return show("board");
     const c = app.cards[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
-    if (g === "press" && c) { app.card = c; return show("card"); }
+    if (g === "press" && c) { app.card = c; await show("card"); return holdPresses(600); }
     return;
   }
   if (app.page === "card") {
@@ -2684,7 +2807,7 @@ async function handleEvent(ev: EvenHubEvent) {
   if (app.page === "todos") {
     if (g === "double") return show("board");
     const row = app.todoRows[ev.listEvent?.currentSelectItemIndex ?? 0];   // index 0 arrives missing
-    if (g === "press" && row?.todo) { app.todo = row.todo; app.todoFrom = "todos"; return show("todo"); }
+    if (g === "press" && row?.todo) { app.todo = row.todo; app.todoFrom = "todos"; await show("todo"); return holdPresses(600); }
     if (g === "press" && !app.todos && hasEdith()) return loadTodoData();   // "Couldn't load": press to retry
     return;
   }
@@ -2881,6 +3004,7 @@ function wirePhone() {
   });
   wireVoicePhone();
   wireHeadTest();
+  places.wirePhone();
 }
 
 // "Test head controls": a minute of live angles on the phone; the glasses ignore the head meanwhile.
@@ -2988,6 +3112,7 @@ async function main() {
   await Promise.all([loadData(), loadWhere().then(loadHubData), work.load(false), loadMailData()]);
   app.hubLive = true;   // from now on the badges are the real ones
   redrawHub().catch(() => {});
+  places.start().catch((err) => console.warn("Places:", err));
   // The clock and the boxes stay fresh while the app is open, like the wall board.
   setInterval(() => { if (!app.recording) loadData(); }, 60000);
   setInterval(() => { loadHubData(); }, HUB_EVERY_MS);

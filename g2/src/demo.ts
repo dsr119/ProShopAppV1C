@@ -9,6 +9,7 @@ import type { SpecSheet } from "./spec";
 import type { Todo } from "./todo";
 import type { Board, Card, Status } from "./board";
 import type { HubInfo } from "./hub";
+import type { PlaceInfo, PlaceRule, ReminderItem } from "./places";
 import type { Chat, ChatText, Conversation } from "./texts";
 import type { MailInfo } from "./alerts";
 
@@ -189,3 +190,21 @@ export function demoMail(): MailInfo {
     { n: 11, from: "League Secretary", subject: "Winter league sheet", summary: "Sign-up sheet for the winter league attached", urgent: false, at: minsAgo(200) },
   ] };
 }
+
+// Places: one place, and a reminder that goes off 40 seconds after opening.
+const demoStart = Date.now();
+const demoGone = new Set<number>();
+export function demoPlaces(): { places: PlaceInfo[]; rules: PlaceRule[] } {
+  const link = (ev: string) => `http://100.125.75.56:8790/at/${"0".repeat(48)}/${ev}/1`;
+  return {
+    places: [{ id: 1, name: "Main building", saved: true, shortcut: { arrive: new Date(demoStart).toISOString(), leave: null }, links: { arrive: link("arrive"), leave: link("leave") } }],
+    rules: [{ id: 1, text: "every time you get to Main building, I'll email you what you did on tickets.", paused: false },
+      { id: 2, text: 'next time you get to Main building, I\'ll remind you: "Grab the projector".', paused: false }],
+  };
+}
+export function demoReminders(): ReminderItem[] {
+  const at = demoStart + 40_000;
+  if (Date.now() < at || demoGone.has(7)) return [];
+  return [{ id: 7, kind: "remind", place: "Main building", event: "arrive", text: "Grab the projector", at: new Date(at).toISOString() }];
+}
+export function demoReminderSeen(id: number) { demoGone.add(id); }

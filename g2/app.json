@@ -17,7 +17,7 @@
     },
     {
       "name": "location",
-      "desc": "The hub shows the weather where you are. Only a rounded spot (about a mile) goes to your own Mac mini."
+      "desc": "The hub shows the weather where you are, using a spot rounded to about a mile. If you turn on Places or save a spot, your exact location goes to your own Mac mini, to notice when you arrive and leave."
     },
     {
       "name": "g2-microphone",

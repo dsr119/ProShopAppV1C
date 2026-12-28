@@ -261,3 +261,16 @@ npm test             # list building, times, audio encoding
 ```
 
 The Jarvis side is tested with the rest of the repo: `node --test tests/*.test.cjs`.
+
+## Places (location reminders)
+
+`src/places.ts`. Doug tells EDITH "when I get back to main building, email me
+what I did on tickets"; the rules and the arrive/leave logic live on the Mac
+(edith-agent `places.mjs`, `reminders.mjs`). An iPhone Shortcut (Arrive/Leave,
+Run Immediately, Get Contents of URL) reports arrivals with EDITH closed; the
+links come from the phone settings, Places. With "Notice when I arrive and
+leave" on (off by default) the open app sends the phone's exact spot to the Mac
+once a minute; otherwise only the weather's spot, rounded to about a mile, goes.
+What went off pops up once (place pop-up, marked `place pop-up (0.9.1)` in
+main.ts) and stays in Alerts until pressed.
+

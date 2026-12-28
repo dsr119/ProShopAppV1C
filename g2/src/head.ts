@@ -39,6 +39,7 @@ export class HeadDetector {
   rest: { p: number; r: number } | null = null;
   level: number | null = null;     // the usual level pitch, followed very slowly
   private hist: { t: number; p: number; r: number }[] = [];
+  private restAt: number | null = null;    // when a new resting pose was taken up
   private shakyAt = -Infinity;
   private move: Move | null = null;
   private firstDip: number | null = null;   // when the first dip of a nod ended
@@ -63,7 +64,7 @@ export class HeadDetector {
     this.pitch = p; this.roll = r;
     this.hist.push({ t, p, r });
     while (this.hist.length && this.hist[0].t < t - 2000) this.hist.shift();
-    if (!this.rest) { this.rest = { p, r }; this.level = p; return null; }
+    if (!this.rest) { this.rest = { p, r }; this.restAt = t; this.level ??= Math.max(p, 0); return null; }
 
     const k = SCALE[this.sense];
     const dp = p - this.rest.p, dr = r - this.rest.r;
@@ -75,6 +76,8 @@ export class HeadDetector {
         const a = 1 - Math.exp(-dt / 2000);
         this.rest.p += (p - this.rest.p) * a;
         this.rest.r += (r - this.rest.r) * a;
+        // A minute in a new pose: that's how he sits now, so looking up counts from here.
+        if (this.restAt !== null && t - this.restAt > 60000) { this.level = this.rest.p; this.restAt = null; }
         if (this.level !== null && Math.abs(p - this.level) < 15) this.level += (p - this.level) * (1 - Math.exp(-dt / 30000));
         return null;
       }
@@ -102,7 +105,7 @@ export class HeadDetector {
 
     if (away) {
       // Never came back (looking at the phone, typing): after 10 s that's the new rest.
-      if (t - m.start > 10000) { this.rest = { p, r }; this.move = null; this.firstDip = null; }
+      if (t - m.start > 10000) { this.rest = { p, r }; this.restAt = t; this.move = null; this.firstDip = null; }
       return null;
     }
     // Back at rest: what was it?

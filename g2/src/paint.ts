@@ -47,6 +47,8 @@ interface Job {
 export interface PainterOptions {
   now?: () => number;
   warn?: (msg: string, detail?: unknown) => void;
+  /** How long a call may go unanswered before the next one goes. */
+  timeoutMs?: number;
   /** A page (or step) asked for is on the glasses now. */
   onCommit?: (gen: number) => void;
 }
@@ -64,16 +66,16 @@ export class Painter {
   gen = 0;
   /** The newest page that's really on the glasses. */
   committed = 0;
-  /** When the newest page was asked for. */
-  askedAt = 0;
   private now: () => number;
   private warn: (msg: string, detail?: unknown) => void;
   private onCommit?: (gen: number) => void;
 
   private raw: Raw;
+  private timeoutMs: number;
 
   constructor(raw: Raw, opts: PainterOptions = {}) {
     this.raw = raw;
+    this.timeoutMs = opts.timeoutMs ?? 4000;
     this.now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
     this.warn = opts.warn ?? ((m, d) => console.warn(m, d));
     this.onCommit = opts.onCommit;
@@ -84,9 +86,9 @@ export class Painter {
     return !this.busy && !this.page && !this.texts.size && !this.images.size;
   }
 
-  /** The newest page asked for has been drawn (or the glasses have had 2.5 s, in case a call got lost). */
+  /** The newest page asked for is on the glasses. */
   pageOn(): boolean {
-    return this.committed === this.gen || this.now() - this.askedAt > 2500;
+    return this.committed === this.gen;
   }
 
   /** Resolves once nothing is in flight or waiting. */
@@ -97,7 +99,6 @@ export class Painter {
 
   rebuild(arg: unknown): Promise<unknown> {
     const gen = ++this.gen;
-    this.askedAt = this.now();
     // Everything waiting is about to be covered.
     if (this.page) { this.page.waiters.forEach((w) => w(true)); this.stats.dropped++; }
     for (const j of this.texts.values()) { j.waiters.forEach((w) => w(true)); this.stats.dropped++; }
@@ -166,10 +167,7 @@ export class Painter {
           this.warn(`Glasses ${job.kind} call failed`, err);
           r = job.kind === "image" ? "sendFailed" : false;
         }
-        if (job.kind === "page") {
-          this.committed = Math.max(this.committed, job.gen);
-          this.onCommit?.(job.gen);
-        }
+        if (job.kind === "page" && r !== false) this.commit(job.gen);
         job.waiters.forEach((w) => w(r));
       }
     } finally {
@@ -178,15 +176,33 @@ export class Painter {
     }
   }
 
+  private commit(gen: number) {
+    if (gen <= this.committed) return;
+    this.committed = gen;
+    this.onCommit?.(gen);
+  }
+
+  private send(job: Job): Promise<unknown> {
+    if (job.kind === "page") { this.stats.pages++; return this.raw.rebuildPageContainer(job.arg); }
+    if (job.kind === "text") { this.stats.texts++; return this.raw.textContainerUpgrade(job.arg); }
+    this.stats.images++;
+    return this.raw.updateImageRawData(job.arg);
+  }
+
+  // An answer that never comes mustn't freeze every screen after it.
   private async call(job: Job): Promise<unknown> {
     const t0 = this.now();
     this.stats.calls++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (job.kind === "page") { this.stats.pages++; return await this.raw.rebuildPageContainer(job.arg); }
-      if (job.kind === "text") { this.stats.texts++; return await this.raw.textContainerUpgrade(job.arg); }
-      this.stats.images++;
-      return await this.raw.updateImageRawData(job.arg);
+      const answer = this.send(job);
+      const lost = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("no answer from the glasses")), this.timeoutMs); });
+      // A page that answers late is on the glasses after all, if nothing was drawn since.
+      if (job.kind === "page") answer.then((r) => { if (r !== false && job.gen === this.gen) this.commit(job.gen); }, () => {});
+      else answer.catch(() => {});
+      return await Promise.race([answer, lost]);
     } finally {
+      clearTimeout(timer);
       this.stats.ms += this.now() - t0;
     }
   }

@@ -120,3 +120,33 @@ test("painted() wraps only the drawing calls and keeps stats", async () => {
   assert.equal(painter.stats.pages, 1);
   assert.ok(painter.stats.ms > 0);
 });
+
+test("a call that never answers doesn't freeze the glasses, and its page isn't counted as drawn", async () => {
+  const log: string[] = [];
+  let late: (v: boolean) => void = () => {};
+  const raw = {
+    rebuildPageContainer: (x: { name: string }) => { log.push(x.name); return x.name === "lost" ? new Promise((r) => { late = r; }) : Promise.resolve(true); },
+    textContainerUpgrade: async () => { log.push("text"); return true; },
+    updateImageRawData: async () => "success",
+  };
+  const p = new Painter(raw as never, { warn: () => {}, timeoutMs: 20 });
+  const lost = p.rebuild({ name: "lost" });
+  assert.equal(p.pageOn(), false);
+  assert.equal(await lost, false);
+  assert.equal(p.pageOn(), false);          // a press can't act on it
+  await p.text({ containerID: 1, content: "still drawing" });
+  late(true);                               // it did arrive, just late
+  await new Promise((r) => setTimeout(r, 1));
+  assert.equal(p.pageOn(), true);
+  await p.rebuild({ name: "next" });
+  assert.deepEqual(log, ["lost", "text", "next"]);
+});
+
+test("a refused page isn't counted as drawn", async () => {
+  const h = fakeHost({ pageResult: [false, false] });
+  const p = new Painter(h.raw as never, { warn: () => {} });
+  await p.rebuild({ name: "bad" });
+  assert.equal(p.pageOn(), false);
+  await p.rebuild({ name: "good" });
+  assert.equal(p.pageOn(), true);
+});
