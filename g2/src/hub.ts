@@ -61,7 +61,10 @@ export function moveSel(i: number, dir: "up" | "down", n = 8): number {
 
 /** The time/date box: the time, the date, and the circle the ring is on. */
 export function timeBox(time: string, date: string, sel: HubApp | undefined): string {
-  return [time, date, sel ? clip(`${sel.name}${sel.detail ? `: ${sel.detail}` : ""}`) : ""].join("\n");
+  // The pick's name is under its icon already, so when both don't fit the details win.
+  const both = sel ? `${sel.label}${sel.detail ? `: ${sel.detail}` : ""}` : "";
+  const line = both.length <= BOX ? both : clip(sel!.detail[0].toUpperCase() + sel!.detail.slice(1));
+  return [time, date, line].join("\n");
 }
 
 /** One line of weather: "34° Cloudy · 38°/27°", rain when it's likely. */

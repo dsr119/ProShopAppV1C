@@ -84,10 +84,10 @@ export function drawTile(c: Ctx, apps: HubApp[], selected: number): void {
     c.save(); c.scale(0.8, 0.8); ICONS[a.id](c); c.restore();
     // A count, like a phone's badge.
     if (a.badge) {
-      c.fillStyle = "#000"; c.beginPath(); c.arc(R - 1, -R + 3, 9, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = grey(Math.max(bright, 180)); c.lineWidth = 1.5; c.beginPath(); c.arc(R - 1, -R + 3, 8, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = "#000"; c.beginPath(); c.arc(R - 1, -R + 5, 9, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = grey(Math.max(bright, 180)); c.lineWidth = 1.5; c.beginPath(); c.arc(R - 1, -R + 5, 8, 0, Math.PI * 2); c.stroke();
       c.fillStyle = grey(Math.max(bright, 200)); c.font = "bold 11px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
-      c.fillText(a.badge.length > 2 ? "99" : a.badge, R - 1, -R + 4);
+      c.fillText(a.badge.length > 2 ? "99" : a.badge, R - 1, -R + 6);
     }
     c.restore();
     // The name underneath.
