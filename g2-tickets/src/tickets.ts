@@ -203,7 +203,7 @@ export function fitPage(text: string, max = 950): string {
 
 const STATE_TAG: Record<TicketState, string> = { Open: "new", "In Progress": "", "Awaiting Reply": "waiting", Closed: "closed" };
 
-/** "Ann Levandoski" -> "A. Levandoski", to leave room for the title. */
+/** "Ann Example" -> "A. Example", to leave room for the title. */
 export function shortName(name: string | null): string {
   if (!name) return "";
   if (name.includes("@")) return name.split("@")[0];

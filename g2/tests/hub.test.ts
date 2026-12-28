@@ -43,5 +43,5 @@ test("eight circles in two rows; swipes walk them and wrap", () => {
   assert.equal(moveSel(0, "down"), 1);
   assert.equal(moveSel(7, "down"), 0);
   assert.equal(moveSel(0, "up"), 7);
-  assert.equal(timeBox("8:34 AM", "Thu Dec 25", apps[0]), "8:34 AM\nThu Dec 25\nPro Shop: 2 appts today · …");
+  assert.equal(timeBox("8:34 AM", "Thu Dec 25", apps[0]), "8:34 AM\nThu Dec 25\n2 appts today · 3 tickets");
 });

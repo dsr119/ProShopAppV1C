@@ -1,54 +1,39 @@
-// A copy of g2-tickets/src/api.ts (see tickets.ts).
+// Work Tickets' network: only the EDITH bridge on the Mac mini, with the
+// glasses code, like the to-dos and texts. The Mac reads the helpdesk email
+// (forwarded to a mailbox of its own) and builds the list; this app draws it.
 //
-// Network: everything goes through the work-tickets Supabase function, which
-// holds the Microsoft sign-in and the Deepgram key. The app holds only the
-// password typed on the phone.
-import type { Mail } from "./tickets";
-import { demoMail, isDemo } from "./demo";
+// IU19 was promised: ticket text never goes to EDITH's agent or voice (no
+// /app/ask, no talk/speak). Replies to tickets are off for now; if they come
+// back, spoken words go to /app/listen with local: true (the Mac's own Whisper).
+import { edithCall, type Edith } from "../api";
+import { demoWork, isDemo } from "./demo";
+import type { Ticket } from "./tickets";
 
-const FN_URL = "https://ngghyuvykqqklztvvmld.supabase.co/functions/v1/work-tickets";
-
-export interface MailBox {
-  me: string;
-  mails: Mail[];
-  checked: Record<number, string>;
+export interface WorkList {
+  connected: boolean;
+  at?: string;
+  stale?: boolean;
+  problem?: string;
+  mine: Ticket[];
+  queue: Ticket[];
 }
 
-async function call<T>(password: string, body: Record<string, unknown>): Promise<T> {
-  const res = await fetch(FN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-tickets-secret": password },
-    body: JSON.stringify(body),
-  });
-  const out = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(out.error || `The ticket service said ${res.status}`);
-  return out;
+export async function loadWork(e: Edith, fresh = false): Promise<WorkList> {
+  if (isDemo()) return demoWork(new Date());
+  let out: WorkList;
+  try {
+    out = await edithCall<WorkList>(e, `/app/work${fresh ? "?fresh=1" : ""}`, undefined, 30000);
+  } catch (err) {
+    throw /No such app endpoint/.test((err as Error).message) ? new Error("update EDITH on the Mac") : err;
+  }
+  return { ...out, connected: !!out.connected, mine: out.mine || [], queue: out.queue || [] };
 }
 
-export async function loadMail(password: string): Promise<MailBox> {
-  if (isDemo()) return demoMail(new Date());
-  return call<MailBox>(password, { action: "mail", days: 30 });
-}
-
-export async function checkOff(password: string, id: number, undo = false): Promise<void> {
-  if (isDemo()) return;
-  await call(password, { action: "check", id, undo });
-}
-
-export async function transcribe(password: string, audio: string): Promise<string> {
-  if (isDemo()) return "I'll be down after lunch to swap the power supply.";
-  return (await call<{ heard: string }>(password, { action: "transcribe", audio })).heard;
-}
-
-export async function sendReply(password: string, messageId: string, text: string): Promise<void> {
-  if (isDemo()) return;
-  await call(password, { action: "reply", messageId, text });
-}
-
-export async function connectStart(password: string): Promise<{ code: string; url: string }> {
-  return call(password, { action: "connect" });
-}
-
-export async function connectCheck(password: string): Promise<{ connected: boolean; say: string }> {
-  return call(password, { action: "connect_check" });
+export async function checkOff(e: Edith, id: number, undo = false): Promise<void> {
+  if (isDemo()) {
+    // ?demo&checkfail: the Mac refuses, to see the roll-back.
+    if (/[?&]checkfail\b/.test(location.search)) throw new Error("the Mac said no (demo)");
+    return;
+  }
+  await edithCall(e, "/app/work/check", { id, undo });
 }

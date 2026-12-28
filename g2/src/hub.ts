@@ -61,7 +61,10 @@ export function moveSel(i: number, dir: "up" | "down", n = 8): number {
 
 /** The time/date box: the time, the date, and the circle the ring is on. */
 export function timeBox(time: string, date: string, sel: HubApp | undefined): string {
-  return [time, date, sel ? clip(`${sel.name}${sel.detail ? `: ${sel.detail}` : ""}`) : ""].join("\n");
+  // The pick's name is under its icon already, so when both don't fit the details win.
+  const both = sel ? `${sel.label}${sel.detail ? `: ${sel.detail}` : ""}` : "";
+  const line = both.length <= BOX ? both : clip(sel!.detail[0].toUpperCase() + sel!.detail.slice(1));
+  return [time, date, line].join("\n");
 }
 
 /** One line of weather: "34° Cloudy · 38°/27°", rain when it's likely. */
@@ -92,4 +95,46 @@ export function statusBox(info: HubInfo | null, battery: number | null, loadErro
   const batt = battery == null ? "Glasses battery —" : `Glasses ${battery}%`;
   if (!hasEdith) return `Set the glasses code\non your phone\n${batt}`;
   return [weatherLine(info), batt, creditsLine(info, loadError)].join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// The picked circle's marker: ▶ ◀ on each side of it, as text over the
+// icon images, so moving the pick is one text call (~83 ms) instead of
+// redrawing two pictures (~400 ms). One box of four lines covers both rows:
+// the circles sit on its lines 1 and 4 (81 px = three 27 px lines apart).
+// The font has no thin spaces, so positions are made of ideographic spaces
+// (20 px) and plain ones (5 px).
+
+export const CIRCLE_X = [72, 216, 360, 504];   // circle centres across the screen
+export const MARK_PAD = 4;                      // the marker box's padding
+const GAP = 6;                                  // between the circle (r 20) and a ▶
+
+/** Spaces that take `px` pixels (to within 2.5 px). */
+export function spacer(px: number): string {
+  const p = Math.max(0, px);
+  const wide = Math.floor(p / 20);
+  return "\u3000".repeat(wide) + " ".repeat(Math.round((p - wide * 20) / 5));
+}
+const width = (s: string) => [...s].reduce((w, ch) => w + (ch === "\u3000" ? 20 : ch === " " ? 5 : 20), 0);
+
+/** The marker box's four lines for circle `sel` (0-7, two rows of four). */
+export function hubMarker(sel: number, r = 20): string {
+  const row = sel < 4 ? 0 : 1, x = CIRCLE_X[sel % 4];
+  const lead = spacer(x - r - GAP - 20 - MARK_PAD);
+  const mid = spacer(x + r + GAP - MARK_PAD - width(lead) - 20);
+  const line = `${lead}▶${mid}◀`;
+  const lines = ["", "", "", ""];
+  lines[row * 3] = line;
+  return lines.join("\n");
+}
+
+/** Which apps each icon image holds: the left image has circles 1-2 of both rows, the right one 3-4. */
+export const imageApps = (apps: HubApp[], image: 0 | 1): HubApp[] =>
+  [apps[image * 2], apps[image * 2 + 1], apps[4 + image * 2], apps[4 + image * 2 + 1]].filter(Boolean);
+
+/** The picked circle's place in an image (0-3), or -1 when it's in the other one. */
+export function selInImage(sel: number, image: 0 | 1): number {
+  const col = sel % 4, row = sel < 4 ? 0 : 1;
+  if (Math.floor(col / 2) !== image) return -1;
+  return row * 2 + (col % 2);
 }

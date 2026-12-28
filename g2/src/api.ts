@@ -5,11 +5,12 @@
 import type { Appointment, Place, Ticket } from "./shop";
 import { addDays } from "./shop";
 import type { MailInfo } from "./alerts";
-import { demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoMail, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
+import { demoPlaces, demoReminders, demoReminderSeen, demoAppointments, demoBoard, demoBowlers, demoChat, demoChats, demoHub, demoMail, demoReplies, demoSaveSheet, demoSheet, demoTickets, demoTodos, isDemo } from "./demo";
 import type { Chat, Conversation } from "./texts";
 import type { Board, Status } from "./board";
 import type { ScreenWish, Todo } from "./todo";
 import type { HubInfo } from "./hub";
+import type { Fix, PlaceInfo, PlaceRule, ReminderItem } from "./places";
 import { upgradeSnapshot, type Snapshot, type SpecSheet } from "./spec";
 import { snapshotPayload } from "./spec-edit";
 
@@ -145,6 +146,9 @@ async function edith<T>(e: Edith, path: string, body?: unknown, timeoutMs = 1000
   return out;
 }
 
+/** The same call for the modules that live in folders (Work Tickets). */
+export const edithCall = edith;
+
 export async function loadTodos(e: Edith): Promise<Todo[]> {
   if (isDemo()) return demoTodos(new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
   return (await edith<{ todos: Todo[] }>(e, "/app/todos")).todos;
@@ -182,20 +186,31 @@ export async function screenWish(e: Edith): Promise<ScreenWish> {
 // Even", which keeps track of the conversation itself.
 let demoHolds = 0;
 
-export async function transcribe(e: Edith, audio: string): Promise<{ heard?: string }> {
+// Optional extras for the bridge; an older bridge ignores them. `turn` ties the
+// recording to its timing line on the Mac.
+export interface ListenOptions { turn?: string }
+
+export async function transcribe(e: Edith, audio: string, opts: ListenOptions = {}): Promise<{ heard?: string }> {
   if (isDemo()) {
     // &heard=a|b|c: the first hold hears a, the next b, and so on (the last one repeats).
     const said = (new URLSearchParams(location.search).get("heard") || "").split("|").filter(Boolean);
     const heard = said[Math.min(demoHolds++, said.length - 1)];
     return { heard: heard || "Hey EDITH, work order for Sample Bowler to plug his thumb on the NU Blue" };
   }
-  return edith(e, "/app/listen", { audio }, 20000);
+  return edith(e, "/app/listen", { audio, ...opts }, 20000);
 }
 
-export async function ask(e: Edith, text: string, location: Place): Promise<{ say?: string; done?: boolean }> {
+export async function ask(e: Edith, text: string, location: Place, opts: { turn?: string } = {}): Promise<{ say?: string; done?: boolean }> {
   if (isDemo()) return { say: "Done: plug thumb on Sample Bowler's Storm NU Blue.", done: true };
   // The bridge itself answers within 22 seconds ("On it", with the rest sent to the phone).
-  return edith(e, "/app/ask", { text, location }, 35000);
+  return edith(e, "/app/ask", { text, location, ...opts }, 35000);
+}
+
+// How long a turn took, for the Mac's bridge.log. Numbers only; fire and
+// forget (an older bridge answers 404, which is fine).
+export function sendTiming(e: Edith, t: Record<string, number | string>): void {
+  if (isDemo() || !e.code) return;
+  edith(e, "/app/timing", t, 5000).catch(() => {});
 }
 
 // The hub's home screen: API credits left, the weather where the phone is,
@@ -261,4 +276,30 @@ export async function sendMirror(e: Edith, shot: unknown): Promise<void> {
 export async function speakOnMac(e: Edith, text: string): Promise<string> {
   if (isDemo()) return "";
   return (await edith<{ audio?: string }>(e, "/app/speak", { text }, 20000)).audio || "";
+}
+
+// Places and location reminders (places.ts). The rules live on the Mac.
+export async function loadPlaces(e: Edith): Promise<{ places: PlaceInfo[]; rules: PlaceRule[] }> {
+  if (isDemo()) return demoPlaces();
+  return edith(e, "/app/places");
+}
+
+export async function savePlace(e: Edith, fix: Fix & { name: string }): Promise<{ say: string }> {
+  if (isDemo()) return { say: `Saved. ${fix.name} is where you are now, give or take 150 meters.` };
+  return edith(e, "/app/places/save", fix);
+}
+
+export async function sendWhere(e: Edith, fix: Fix): Promise<{ ran: number }> {
+  if (isDemo()) return { ran: 0 };
+  return edith(e, "/app/where", fix);
+}
+
+export async function loadReminders(e: Edith): Promise<{ items: ReminderItem[] }> {
+  if (isDemo()) return { items: demoReminders() };
+  return edith(e, "/app/reminders");
+}
+
+export async function reminderSeen(e: Edith, id: number): Promise<void> {
+  if (isDemo()) return demoReminderSeen(id);
+  await edith(e, "/app/reminders/seen", { id });
 }

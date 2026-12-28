@@ -214,3 +214,10 @@ export function shopSummary(appts: Appointment[], tickets: Ticket[], place: Plac
   const t = openTickets(tickets, place, today).length;
   return `${a || "no"} appt${a === 1 ? "" : "s"} today · ${t} ticket${t === 1 ? "" : "s"}`;
 }
+
+/** A list page holds 20 rows, or the glasses refuse it: past that, 19 and "…6 more". `shown` is what a press can open. */
+export function capRows<T>(list: T[], label: (t: T) => string, max = 20): { shown: T[]; rows: string[] } {
+  if (list.length <= max) return { shown: list, rows: list.map(label) };
+  const shown = list.slice(0, max - 1);
+  return { shown, rows: [...shown.map(label), `…${list.length - shown.length} more`] };
+}

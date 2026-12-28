@@ -14,7 +14,10 @@
 
 export type VoiceMode = "off" | "phone" | "mac";
 export const VOICE_MODES: VoiceMode[] = ["off", "phone", "mac"];
-const START_WAIT_MS = 2500;
+const START_WAIT_MS = 2500;        // the first time: how long the phone's voice gets to start
+const KNOWN_GOOD_WAIT_MS = 1200;   // once it has worked, a start that takes longer has failed
+const FAILED_MEMORY_MS = 10 * 60 * 1000;  // a phone voice that failed isn't waited for again for this long
+const AFTER_CANCEL_MS = 60;        // iOS drops a speak() right after a cancel()
 
 // Half a second of silence, so a tap can unlock the <audio> player.
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
@@ -41,22 +44,61 @@ export function pickVoice<V extends { name: string; lang: string; default?: bool
 
 export type MacSpeak = (text: string) => Promise<string>; // base64 m4a
 
+type Synth = Pick<SpeechSynthesis, "speak" | "cancel" | "getVoices" | "speaking" | "pending"> & Partial<Pick<SpeechSynthesis, "addEventListener">>;
+
 export class Voice {
-  mode: VoiceMode = "phone";
-  voiceName = "";
-  rate = 1;
+  private _mode: VoiceMode = "phone";
+  private _voiceName = "";
+  private _rate = 1;
   private player: HTMLAudioElement | null = null;
   private url = "";
   private gen = 0;
   private macSpeak: MacSpeak;
-  constructor(macSpeak: MacSpeak) { this.macSpeak = macSpeak; }
+  private phoneFailedAt = 0;      // when the phone's voice last didn't start
+  private phoneWorked = false;    // it has started at least once
+  private cancelledAt = 0;
+  private picked: SpeechSynthesisVoice | undefined | null = null;  // null = not picked yet
+  private listening = false;
+  private utterance: SpeechSynthesisUtterance | null = null;  // iOS forgets an utterance nobody holds on to
+  private now: () => number;
+  /** When the last answer started being heard (ms), 0 before. */
+  startedAt = 0;
+  constructor(macSpeak: MacSpeak, now: () => number = () => Date.now()) { this.macSpeak = macSpeak; this.now = now; }
 
-  private synth(): SpeechSynthesis | null {
+  // A change of setting is a fresh start: the phone voice gets its full chance again.
+  get mode() { return this._mode; }
+  set mode(v: VoiceMode) { if (v !== this._mode) { this._mode = v; this.forget(); } }
+  get voiceName() { return this._voiceName; }
+  set voiceName(v: string) { if (v !== this._voiceName) { this._voiceName = v; this.forget(); } }
+  get rate() { return this._rate; }
+  set rate(v: number) { if (v !== this._rate) { this._rate = v; this.forget(); } }
+
+  private forget() {
+    this.phoneFailedAt = 0;
+    this.phoneWorked = false;
+    this.picked = null;
+  }
+
+  private synth(): Synth | null {
     return typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
   }
 
   voices(): SpeechSynthesisVoice[] {
     return this.synth()?.getVoices() || [];
+  }
+
+  private voiceFor(s: Synth): SpeechSynthesisVoice | undefined {
+    if (!this.listening && s.addEventListener) {
+      this.listening = true;
+      s.addEventListener("voiceschanged", () => { this.picked = null; });
+    }
+    if (this.picked === null) {
+      // iOS hands out an empty list until its voices load, and may never say when they have: ask again next time.
+      const voices = s.getVoices();
+      if (!voices.length) return undefined;
+      this.picked = pickVoice(voices, this._voiceName);
+    }
+    return this.picked;
   }
 
   private audio(): HTMLAudioElement {
@@ -69,6 +111,7 @@ export class Voice {
 
   // Call from a tap on the phone page: iOS then lets this page make sound.
   unlock() {
+    this.forget();
     try {
       const s = this.synth();
       if (s) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; s.speak(u); }
@@ -82,37 +125,58 @@ export class Voice {
 
   stop() {
     this.gen++;
-    try { this.synth()?.cancel(); } catch { /* fine */ }
+    try {
+      const s = this.synth();
+      // Cancelling with nothing to cancel still makes iOS drop the next speak().
+      if (s && (s.speaking || s.pending)) { s.cancel(); this.cancelledAt = this.now(); }
+    } catch { /* fine */ }
     if (this.player) { this.player.pause(); }
   }
 
-  // Reads the words; resolves with which voice spoke ("" if none could).
+  // Reads the words; resolves, once they can be heard, with which voice is speaking ("" if none could).
   async say(text: string): Promise<"phone" | "mac" | ""> {
     this.stop();
     const words = forSpeech(text);
-    if (!words || this.mode === "off") return "";
+    if (!words || this._mode === "off") return "";
     const gen = this.gen;
-    if (this.mode === "phone" && (await this.phone(words))) return "phone";
+    const phoneDown = this.phoneFailedAt && this.now() - this.phoneFailedAt < FAILED_MEMORY_MS;
+    if (this._mode === "phone" && !phoneDown) {
+      const ok = await this.phone(words, gen);
+      if (gen !== this.gen) return ok ? "phone" : "";
+      if (ok) { this.phoneWorked = true; this.phoneFailedAt = 0; this.startedAt = this.now(); return "phone"; }
+      this.phoneFailedAt = this.now();
+    }
     if (gen !== this.gen) return "";
-    return (await this.mac(words, gen)) ? "mac" : "";
+    if (await this.mac(words, gen)) { this.startedAt = this.now(); return "mac"; }
+    return "";
   }
 
-  private phone(words: string): Promise<boolean> {
+  private async phone(words: string, gen: number): Promise<boolean> {
     const s = this.synth();
-    if (!s || typeof SpeechSynthesisUtterance === "undefined") return Promise.resolve(false);
+    if (!s || typeof SpeechSynthesisUtterance === "undefined") return false;
+    const since = this.now() - this.cancelledAt;
+    if (this.cancelledAt && since < AFTER_CANCEL_MS) await new Promise((r) => setTimeout(r, AFTER_CANCEL_MS - since));
+    if (gen !== this.gen) return false;
     return new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(words);
-      const v = pickVoice(s.getVoices(), this.voiceName);
+      this.utterance = u;
+      const v = this.voiceFor(s);
       if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
-      u.rate = this.rate;
+      u.rate = this._rate;
       let started = false;
-      const timer = setTimeout(() => { if (!started) { s.cancel(); resolve(false); } }, START_WAIT_MS);
+      const wait = this.phoneWorked ? KNOWN_GOOD_WAIT_MS : START_WAIT_MS;
+      const timer = setTimeout(() => {
+        if (started) return;
+        try { s.cancel(); this.cancelledAt = this.now(); } catch { /* fine */ }
+        resolve(false);
+      }, wait);
       u.onstart = () => { started = true; clearTimeout(timer); resolve(true); };
       u.onerror = (e) => {
         clearTimeout(timer);
         // "interrupted"/"canceled" is EDITH stopping itself, not a failure.
         resolve(started || e.error === "interrupted" || e.error === "canceled");
       };
+      u.onend = () => { if (this.utterance === u) this.utterance = null; };
       s.speak(u);
     });
   }
@@ -126,7 +190,7 @@ export class Voice {
       this.url = URL.createObjectURL(new Blob([bytes], { type: "audio/mp4" }));
       const a = this.audio();
       a.src = this.url;
-      a.playbackRate = this.rate;
+      a.playbackRate = this._rate;
       await a.play();
       return true;
     } catch (err) {

@@ -3,6 +3,36 @@
 Our own home screen for the glasses, with the apps we've made inside it.
 (Even apps can't open each other, so this is one app with everything in it.)
 
+## 0.10.0: feels like the glasses' OS
+
+- **One painter** (`src/paint.ts`) in front of the bridge: the G2 takes one
+  call at a time and the number of calls is what costs (page ~165 ms, text
+  ~83 ms, picture ~100-250 ms). Waiting texts/pictures for the same box are
+  replaced by newer ones, a new page drops what was waiting, presses wait
+  until the page they act on is really drawn (and 400 ms after a pop-up or a
+  "Press: send/save" screen appears).
+- **Home in one call:** the icons are two 288 x 144 pictures that don't change
+  with the pick; the pick is a ▶ ◀ text marker over them (`hubMarker` in
+  `src/hub.ts`). After 400 ms at rest the picked circle brightens. The NOW
+  line (`src/now.ts`) shows the top alert, else "All clear" only if every feed
+  answered lately, else e.g. "Texts offline since 2:10p". The last hub data
+  (no names or texts) is kept in `hubcache` and painted at once on start.
+- **Quick panel:** double press on home (`panelPage`). Exit uses
+  `shutDownPageContainer(0)`: picking it is the confirmation.
+- **Swipe gate** (`src/gate.ts`): one long swipe moves one place on home, the
+  board and spec sheets; the number wheel lets it run.
+- **Lists that don't jump** (`src/layout-diff.ts`): a background refresh
+  sends only changed texts; new rows under your finger wait ("3 new · menu:
+  Refresh"), and presses act on the rows on screen.
+- **Notices** (`src/notify.ts`): `postNotice()` is the one way anything pops
+  up (texts, urgent email, appointments in 15 min, EDITH's late answers, and
+  location/ticket reminders). Levels now / soon / quiet, folding per person,
+  "1 of 3", held while busy, quiet hour, never twice (keys kept on the phone).
+- **Movement** (`src/motion.ts`): mic level bar, thinking dots, countdown bar.
+- **Head controls** (`src/head.ts`): look up (glance page while blank), nod
+  twice (open), tilt (back). Accelerometer only, so no head shake. Settings
+  and a live test on the phone page.
+
 ## The hub (home screen)
 
 Laid out from Doug's sketch (0.7.0):
@@ -17,12 +47,13 @@ Laid out from Doug's sketch (0.7.0):
   What the box shows is `statusBox` in `src/hub.ts`.
 - **Two rows of four round icons:** Pro Shop, Tickets (Work Tickets), To-do,
   Specs, then EDITH, Texts, Email, Calendar. Counts sit on the icon like a
-  phone badge. **Swipe** moves the bright ring (wrapping around), **press**
+  phone badge. **Swipe** moves the ▶ ◀ marker (wrapping around), **press**
   opens, double press inside an app comes back. Double press on the hub
-  exits. Hold anywhere to talk to EDITH. Texts, Email and Calendar are
+  opens the quick panel (Exit EDITH is in it). Hold anywhere to talk to EDITH. Texts, Email and Calendar are
   placeholders for now. The apps and their order are `hubGrid` in
   `src/hub.ts`; the icons are drawn in `src/icons.ts`. A page can hold at
-  most four images (288 x 144 each), so each image is half a row.
+  most four images (288 x 144 each); since 0.10.0 there are two, each the
+  left or right half of both rows.
 - **Talking to EDITH pops up** in a box over the bottom of the screen you're
   on (hold anywhere), instead of taking over the whole display. The glasses
   draw boxes see-through, so whatever the box would cover is hidden while
@@ -30,11 +61,17 @@ Laid out from Doug's sketch (0.7.0):
   stays. Double press or press when done to close it.
 - **Apps:** Pro Shop, Work Tickets, To-do, Spec sheets, Talk to EDITH, each
   with a one-line count. Press to go in; double press inside comes back to the
-  hub. Double press on the hub exits. Hold anywhere to talk to EDITH.
-- **Work Tickets** (`src/work/`) is the separate Work Tickets app
-  (`../g2-tickets`) moved in: same screens, its own password and Outlook
-  sign-in on the phone screen. `src/work/tickets.ts` is a copy of
-  `g2-tickets/src/tickets.ts`; keep them the same while both exist.
+  hub. Double press on the hub opens the quick
+  panel. Hold anywhere to talk to EDITH.
+- **Work Tickets** (`src/work/`): your IU19 helpdesk tickets. The Mac reads
+  the helpdesk email (forwarded to a mailbox of its own) and builds the list
+  (edith-agent `src/work.mjs`, set up with `edith work connect`); the glasses
+  get it from the bridge with the glasses code. The last list shows at once
+  and a fresh one loads behind it. Press a ticket, then Check off: it leaves
+  the list right away and comes back with a note if the Mac refuses. Undo
+  check-off and Refresh are in the menu. No replies for now. Ticket text never
+  goes to EDITH's agent or voice, and passwords in tickets show as ••••.
+  `?demo` has made-up tickets (`&checkfail` shows a refused check-off).
 - "Hey Even, show the home screen" / "show my work tickets" switch to them
   while the app is open (`edith show hub` / `edith show work` on the Mac).
 
@@ -224,3 +261,16 @@ npm test             # list building, times, audio encoding
 ```
 
 The Jarvis side is tested with the rest of the repo: `node --test tests/*.test.cjs`.
+
+## Places (location reminders)
+
+`src/places.ts`. Doug tells EDITH "when I get back to main building, email me
+what I did on tickets"; the rules and the arrive/leave logic live on the Mac
+(edith-agent `places.mjs`, `reminders.mjs`). An iPhone Shortcut (Arrive/Leave,
+Run Immediately, Get Contents of URL) reports arrivals with EDITH closed; the
+links come from the phone settings, Places. With "Notice when I arrive and
+leave" on (off by default) the open app sends the phone's exact spot to the Mac
+once a minute; otherwise only the weather's spot, rounded to about a mile, goes.
+What went off pops up once (place pop-up, marked `place pop-up (0.9.1)` in
+main.ts) and stays in Alerts until pressed.
+

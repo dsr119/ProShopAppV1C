@@ -2,13 +2,13 @@
   "package_id": "com.perfexxxxion.proshop",
   "edition": "202601",
   "name": "EDITH",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Your to-dos, texts (sending only the reply you press Send on), sorted email (read-only), credits and weather from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases; work tickets through your own Supabase function.",
+      "desc": "Your to-dos, texts (sending only the reply you press Send on), sorted email (read-only), work tickets (read-only, plus your check-offs), credits and weather from your EDITH Mac mini over Tailscale; shop appointments, tickets and spec sheets from the shop's databases.",
       "whitelist": [
         "https://ngghyuvykqqklztvvmld.supabase.co",
         "https://bkvijjqhyiyfkuavmerh.supabase.co",
@@ -17,11 +17,11 @@
     },
     {
       "name": "location",
-      "desc": "The hub shows the weather where you are. Only a rounded spot (about a mile) goes to your own Mac mini."
+      "desc": "The hub shows the weather where you are, using a spot rounded to about a mile. If you turn on Places or save a spot, your exact location goes to your own Mac mini, to notice when you arrive and leave."
     },
     {
       "name": "g2-microphone",
-      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a text or a work ticket."
+      "desc": "Hold to talk: what you say goes to EDITH on your Mac mini, or becomes your reply to a text."
     }
   ],
   "supported_languages": [

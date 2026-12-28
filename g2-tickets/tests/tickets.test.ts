@@ -96,7 +96,7 @@ test("a late 'opened' email doesn't reopen a ticket", () => {
 });
 
 test("glasses text fits", () => {
-  assert.equal(shortName("Ann Marie Levandoski"), "A. Levandoski");
+  assert.equal(shortName("Ann Marie Example"), "A. Example");
   assert.equal(shortName("febbol@dunmoresd.org"), "febbol");
   assert.equal(noteDate("Wed, 04 Nov 2026 08:38:54 (UTC -05:00)"), "Nov 4 8:38a");
   assert.equal(noteDate("Wed, 04 Nov 2026 13:05:00 (UTC -05:00)"), "Nov 4 1:05p");
